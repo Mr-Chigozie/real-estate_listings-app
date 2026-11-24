@@ -1,0 +1,233 @@
+-- 9jalistings.com schema (MySQL 8+)
+-- All money values are whole Naira.
+
+CREATE TABLE IF NOT EXISTS users (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(120) NOT NULL,
+  email VARCHAR(190) NOT NULL UNIQUE,
+  phone VARCHAR(20) NOT NULL,
+  password_hash VARCHAR(100) NOT NULL,
+  role ENUM('seeker','agent','landlord','admin') NOT NULL DEFAULT 'seeker',
+  business_name VARCHAR(150) NULL,
+  bio TEXT NULL,
+  -- Identity: "is this person who they say they are?"
+  identity_status ENUM('unverified','pending','verified','rejected') NOT NULL DEFAULT 'unverified',
+  identity_doc_type VARCHAR(30) NULL,
+  identity_doc_last4 VARCHAR(4) NULL,
+  identity_doc_file VARCHAR(80) NULL,
+  identity_note VARCHAR(255) NULL,
+  identity_verified_at DATETIME NULL,
+  plan ENUM('free','pro','agency') NOT NULL DEFAULT 'free',
+  plan_expires_at DATETIME NULL,
+  -- Login tokens issued before this time are rejected (set on password reset).
+  password_changed_at DATETIME NULL,
+  -- Blocking: suspended users can't sign in and their listings are hidden.
+  status ENUM('active','suspended') NOT NULL DEFAULT 'active',
+  suspended_reason VARCHAR(255) NULL,
+  suspended_at DATETIME NULL,
+  -- "Sign out everywhere": tokens issued before this time are rejected.
+  sessions_revoked_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Admin-editable app settings, one JSON document per section (site, features, listings, payments, blocklist).
+CREATE TABLE IF NOT EXISTS settings (
+  section VARCHAR(40) PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_by INT UNSIGNED NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+-- Uploaded files when STORAGE_DRIVER=db (used on Vercel, whose disk is read-only).
+CREATE TABLE IF NOT EXISTS files (
+  name VARCHAR(80) PRIMARY KEY,
+  visibility ENUM('public','private') NOT NULL,
+  mime VARCHAR(60) NOT NULL,
+  size INT UNSIGNED NOT NULL,
+  data MEDIUMBLOB NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Every admin action, for accountability.
+CREATE TABLE IF NOT EXISTS admin_audit (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  admin_id INT UNSIGNED NOT NULL,
+  action VARCHAR(60) NOT NULL,
+  target VARCHAR(120) NULL,
+  details TEXT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_audit_created (created_at),
+  CONSTRAINT fk_audit_admin FOREIGN KEY (admin_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS password_resets (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  token_hash CHAR(64) NOT NULL UNIQUE,
+  expires_at DATETIME NOT NULL,
+  used_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_resets_user (user_id),
+  CONSTRAINT fk_reset_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS listings (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  owner_id INT UNSIGNED NOT NULL,
+  title VARCHAR(160) NOT NULL,
+  description TEXT NOT NULL,
+  listing_type ENUM('rent','sale','shortlet') NOT NULL,
+  property_type ENUM('flat','duplex','bungalow','terrace','self_contain','room','land','commercial') NOT NULL,
+  bedrooms TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  bathrooms TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  state VARCHAR(60) NOT NULL,
+  city VARCHAR(80) NOT NULL,
+  area VARCHAR(120) NOT NULL,
+  address VARCHAR(255) NOT NULL,
+  -- Transparent pricing: every charge is stored separately
+  price BIGINT UNSIGNED NOT NULL,
+  price_period ENUM('year','month','night','total') NOT NULL,
+  agency_fee BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  legal_fee BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  caution_deposit BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  service_charge BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  other_charges JSON NULL,
+  status ENUM('pending_identity','active','stale','under_review','let','sold','withdrawn','removed') NOT NULL DEFAULT 'pending_identity',
+  -- Authority: "may this person advertise THIS property?"
+  authority_status ENUM('unverified','pending','verified','rejected') NOT NULL DEFAULT 'unverified',
+  authority_type ENUM('owner','landlord_mandate','agency_agreement','developer') NULL,
+  authority_doc_file VARCHAR(80) NULL,
+  authority_note VARCHAR(255) NULL,
+  -- Freshness: advertiser must re-confirm availability periodically
+  last_confirmed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  -- Reminder is due again whenever this is older than last_confirmed_at.
+  reminder_sent_at DATETIME NULL,
+  featured_until DATETIME NULL,
+  views INT UNSIGNED NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_listings_search (status, state, city),
+  INDEX idx_listings_owner (owner_id),
+  CONSTRAINT fk_listings_owner FOREIGN KEY (owner_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS listing_images (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  listing_id INT UNSIGNED NOT NULL,
+  url VARCHAR(255) NOT NULL,
+  position SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  CONSTRAINT fk_images_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS inspections (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  listing_id INT UNSIGNED NOT NULL,
+  requester_id INT UNSIGNED NOT NULL,
+  preferred_date DATE NOT NULL,
+  preferred_time VARCHAR(20) NOT NULL,
+  message VARCHAR(1000) NULL,
+  status ENUM('requested','confirmed','declined','completed','cancelled','no_show') NOT NULL DEFAULT 'requested',
+  advertiser_note VARCHAR(500) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_inspections_requester (requester_id),
+  CONSTRAINT fk_insp_listing FOREIGN KEY (listing_id) REFERENCES listings(id),
+  CONSTRAINT fk_insp_requester FOREIGN KEY (requester_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  listing_id INT UNSIGNED NOT NULL,
+  sender_id INT UNSIGNED NOT NULL,
+  recipient_id INT UNSIGNED NOT NULL,
+  body TEXT NOT NULL,
+  read_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_messages_recipient (recipient_id),
+  INDEX idx_messages_sender (sender_id),
+  CONSTRAINT fk_msg_listing FOREIGN KEY (listing_id) REFERENCES listings(id),
+  CONSTRAINT fk_msg_sender FOREIGN KEY (sender_id) REFERENCES users(id),
+  CONSTRAINT fk_msg_recipient FOREIGN KEY (recipient_id) REFERENCES users(id)
+);
+
+-- A transaction counts toward reputation only once the client confirms it.
+CREATE TABLE IF NOT EXISTS transactions (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  listing_id INT UNSIGNED NULL,
+  agent_id INT UNSIGNED NOT NULL,
+  client_id INT UNSIGNED NOT NULL,
+  kind ENUM('rent','sale','shortlet') NOT NULL,
+  amount BIGINT UNSIGNED NOT NULL,
+  status ENUM('pending_client','confirmed','disputed') NOT NULL DEFAULT 'pending_client',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  responded_at DATETIME NULL,
+  CONSTRAINT fk_tx_listing FOREIGN KEY (listing_id) REFERENCES listings(id),
+  CONSTRAINT fk_tx_agent FOREIGN KEY (agent_id) REFERENCES users(id),
+  CONSTRAINT fk_tx_client FOREIGN KEY (client_id) REFERENCES users(id)
+);
+
+-- Reviews are only accepted from people with a confirmed transaction
+-- or a completed inspection with the advertiser.
+CREATE TABLE IF NOT EXISTS reviews (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  agent_id INT UNSIGNED NOT NULL,
+  reviewer_id INT UNSIGNED NOT NULL,
+  basis ENUM('transaction','inspection') NOT NULL,
+  rating TINYINT UNSIGNED NOT NULL,
+  body TEXT NOT NULL,
+  agent_response TEXT NULL,
+  status ENUM('published','hidden') NOT NULL DEFAULT 'published',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_review_pair (agent_id, reviewer_id),
+  CONSTRAINT fk_review_agent FOREIGN KEY (agent_id) REFERENCES users(id),
+  CONSTRAINT fk_review_reviewer FOREIGN KEY (reviewer_id) REFERENCES users(id)
+);
+
+-- Fraud reports and complaints. Evidence files are private (admin-only).
+CREATE TABLE IF NOT EXISTS reports (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  listing_id INT UNSIGNED NULL,
+  agent_id INT UNSIGNED NULL,
+  reporter_id INT UNSIGNED NOT NULL,
+  reason ENUM('fake_listing','already_taken','price_mismatch','upfront_payment_request','impersonation','agent_misconduct','other') NOT NULL,
+  details TEXT NOT NULL,
+  evidence JSON NULL,
+  status ENUM('open','upheld','dismissed') NOT NULL DEFAULT 'open',
+  resolution_note VARCHAR(500) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  resolved_at DATETIME NULL,
+  INDEX idx_reports_listing (listing_id, status),
+  CONSTRAINT fk_report_listing FOREIGN KEY (listing_id) REFERENCES listings(id),
+  CONSTRAINT fk_report_agent FOREIGN KEY (agent_id) REFERENCES users(id),
+  CONSTRAINT fk_report_reporter FOREIGN KEY (reporter_id) REFERENCES users(id)
+);
+
+-- Onboarding questionnaire progress and answers (one row per user).
+-- answers is JSON text; TEXT keeps it portable between MySQL and MariaDB.
+CREATE TABLE IF NOT EXISTS onboarding (
+  user_id INT UNSIGNED PRIMARY KEY,
+  path ENUM('seeker','owner') NULL,
+  answers TEXT NOT NULL,
+  step VARCHAR(40) NULL,
+  completed_at DATETIME NULL,
+  alerts_enabled TINYINT(1) NOT NULL DEFAULT 0,
+  last_alert_at DATETIME NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_onboarding_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS payments (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  purpose ENUM('promotion','subscription') NOT NULL,
+  plan VARCHAR(30) NOT NULL,
+  listing_id INT UNSIGNED NULL,
+  amount BIGINT UNSIGNED NOT NULL,
+  reference VARCHAR(64) NOT NULL UNIQUE,
+  provider ENUM('paystack','mock') NOT NULL,
+  status ENUM('pending','success','failed') NOT NULL DEFAULT 'pending',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  paid_at DATETIME NULL,
+  CONSTRAINT fk_pay_user FOREIGN KEY (user_id) REFERENCES users(id),
+  CONSTRAINT fk_pay_listing FOREIGN KEY (listing_id) REFERENCES listings(id)
+);

@@ -1,0 +1,8 @@
+**/node_modules
+client/dist
+server/uploads
+server/.env
+server/.env.*
+.vscode
+server/ca.pem
+.env*

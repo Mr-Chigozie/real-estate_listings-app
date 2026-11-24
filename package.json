@@ -1,0 +1,6 @@
+{
+  "name": "9jalistings",
+  "private": true,
+  "type": "module",
+  "description": "Vercel deployment root: client/ is the static site, api/ wraps the Express app in server/. See vercel.json."
+}

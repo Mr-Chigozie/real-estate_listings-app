@@ -1,0 +1,389 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { api } from '../api.js';
+import { useAuth } from '../auth.jsx';
+import { ListingCard } from '../components/ListingCard.jsx';
+import { Empty, ErrorText, Loading, Modal, Status } from '../components/ui.jsx';
+import { REPORT_REASONS, daysSince, formatDate, naira } from '../format.js';
+import { useSettings } from '../settings.jsx';
+import { startPayment } from './Pricing.jsx';
+
+export default function Dashboard() {
+  const { user, isAdvertiser } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const tabs = isAdvertiser
+    ? [['listings', 'My listings'], ['inspections', 'Inspections'], ['deals', 'Deals'], ['billing', 'Billing'], ['reports', 'My reports']]
+    : [['inspections', 'Inspections'], ['deals', 'Deals'], ['reports', 'My reports']];
+  const tab = tabs.some(([k]) => k === params.get('tab')) ? params.get('tab') : tabs[0][0];
+
+  return (
+    <>
+      <h1>Dashboard</h1>
+      {isAdvertiser && user.identity_status !== 'verified' && (
+        <div className="notice">
+          {user.identity_status === 'pending'
+            ? 'Your ID is being checked. Listings go live once it is approved.'
+            : <>Verify your identity so your listings can go live. <Link to="/account">Verify now</Link></>}
+        </div>
+      )}
+      <div className="tabs" role="tablist">
+        {tabs.map(([key, label]) => (
+          <button key={key} role="tab" aria-selected={tab === key} className={tab === key ? 'active' : ''}
+            onClick={() => setParams({ tab: key })}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === 'listings' && <MyListings />}
+      {tab === 'inspections' && <Inspections />}
+      {tab === 'deals' && <Deals />}
+      {tab === 'billing' && <Billing />}
+      {tab === 'reports' && <MyReports />}
+    </>
+  );
+}
+
+function MyListings() {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [promote, setPromote] = useState(null);
+  const { features, listings: rules } = useSettings();
+  const load = useCallback(() => api('/listings/mine').then(setData).catch((e) => setError(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+
+  async function act(path, body) {
+    setError('');
+    try {
+      await api(path, { method: 'POST', body });
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  if (!data) return error ? <ErrorText error={error} /> : <Loading />;
+
+  return (
+    <>
+      <div className="toolbar">
+        <span>
+          Plan: <strong>{data.plan}</strong> · {data.limit.used} of {data.limit.max} live listings used
+          {data.plan === 'free' && <> · <Link to="/pricing">Upgrade for analytics</Link></>}
+        </span>
+        <Link className="btn btn-primary btn-sm" to="/listings/new">Post a property</Link>
+      </div>
+      <ErrorText error={error} />
+      {data.listings.length === 0 ? (
+        <Empty>You haven't posted any properties yet.</Empty>
+      ) : (
+        <div className="grid">
+          {data.listings.map((l) => {
+            const due = rules.freshnessDays - daysSince(l.last_confirmed_at);
+            return (
+              <ListingCard key={l.id} listing={l} footer={
+                <div className="stack">
+                  <div className="row-between">
+                    <Status value={l.status} />
+                    <span className="fine">
+                      {l.views !== null && `${l.views} views · `}{l.enquiry_count} enquiries · {l.inspection_count} inspections
+                    </span>
+                  </div>
+                  {l.open_reports > 0 && <div className="warn fine">{l.open_reports} open report(s) on this listing</div>}
+                  {['active', 'stale'].includes(l.status) && (
+                    <div className={due <= rules.freshnessReminderDays ? 'warn fine' : 'fine'}>
+                      {l.status === 'stale' ? 'Hidden from search until you confirm it is still available.'
+                        : `Confirm availability within ${Math.max(due, 0)} day(s) to stay visible.`}
+                    </div>
+                  )}
+                  <div className="actions">
+                    {['active', 'stale'].includes(l.status) && (
+                      <button className="btn btn-sm btn-primary" onClick={() => act(`/listings/${l.id}/confirm`)}>
+                        Still available
+                      </button>
+                    )}
+                    {l.status === 'active' && features.promotions && (
+                      <button className="btn btn-sm" onClick={() => setPromote(l)}>{l.featured ? 'Extend feature' : 'Feature'}</button>
+                    )}
+                    <Link className="btn btn-sm" to={`/listings/${l.id}/edit`}>Edit</Link>
+                    {['active', 'stale', 'pending_identity'].includes(l.status) && (
+                      <select className="btn btn-sm" value="" aria-label="Close listing"
+                        onChange={(e) => e.target.value && act(`/listings/${l.id}/close`, { outcome: e.target.value })}>
+                        <option value="">Close…</option>
+                        <option value={l.listing_type === 'sale' ? 'sold' : 'let'}>{l.listing_type === 'sale' ? 'Sold' : 'Let out'}</option>
+                        <option value="withdrawn">Withdraw</option>
+                      </select>
+                    )}
+                  </div>
+                </div>
+              } />
+            );
+          })}
+        </div>
+      )}
+      {promote && <PromoteModal listing={promote} onClose={() => setPromote(null)} />}
+    </>
+  );
+}
+
+function PromoteModal({ listing, onClose }) {
+  const [plans, setPlans] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => { api('/payments/plans').then((d) => setPlans(d.promotions)); }, []);
+
+  return (
+    <Modal title={`Feature "${listing.title}"`} onClose={onClose}>
+      <p className="fine">Featured listings appear first in search results for their area.</p>
+      {!plans ? <Loading /> : (
+        <div className="stack">
+          {Object.entries(plans).map(([key, p]) => (
+            <button key={key} className="btn plan-btn"
+              onClick={() => startPayment('/payments/promotion', { listingId: listing.id, plan: key }).catch((e) => setError(e.message))}>
+              <span>{p.label}</span><strong>{naira(p.amount)}</strong>
+            </button>
+          ))}
+        </div>
+      )}
+      <ErrorText error={error} />
+    </Modal>
+  );
+}
+
+function Inspections() {
+  const { isAdvertiser } = useAuth();
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const load = useCallback(() => api('/inspections/mine').then(setData).catch((e) => setError(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+
+  async function update(id, status) {
+    setError('');
+    const note = status === 'declined' ? window.prompt('Optional note to the requester') : undefined;
+    try {
+      await api(`/inspections/${id}`, { method: 'PATCH', body: { status, note: note || undefined } });
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  if (!data) return error ? <ErrorText error={error} /> : <Loading />;
+
+  return (
+    <>
+      <ErrorText error={error} />
+      {isAdvertiser && (
+        <section>
+          <h2>Requests on my listings</h2>
+          {data.received.length === 0 ? <Empty>No inspection requests yet.</Empty> : (
+            <table className="table">
+              <thead><tr><th>Property</th><th>Requested by</th><th>When</th><th>Status</th><th /></tr></thead>
+              <tbody>
+                {data.received.map((i) => (
+                  <tr key={i.id}>
+                    <td><Link to={`/listings/${i.listing_id}`}>{i.listing_title}</Link>{i.message && <div className="fine">“{i.message}”</div>}</td>
+                    <td>{i.requester_name}<div className="fine">{i.requester_phone}</div></td>
+                    <td>{formatDate(i.preferred_date)}<div className="fine">{i.preferred_time}</div></td>
+                    <td><Status value={i.status} /></td>
+                    <td className="actions">
+                      {i.status === 'requested' && <>
+                        <button className="btn btn-sm btn-primary" onClick={() => update(i.id, 'confirmed')}>Confirm</button>
+                        <button className="btn btn-sm" onClick={() => update(i.id, 'declined')}>Decline</button>
+                      </>}
+                      {i.status === 'confirmed' && <>
+                        <button className="btn btn-sm btn-primary" onClick={() => update(i.id, 'completed')}>Mark done</button>
+                        <button className="btn btn-sm" onClick={() => update(i.id, 'no_show')}>No-show</button>
+                      </>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      )}
+      <section>
+        <h2>Inspections I requested</h2>
+        {data.requested.length === 0 ? <Empty>You haven't requested any inspections. <Link to="/">Browse properties</Link></Empty> : (
+          <table className="table">
+            <thead><tr><th>Property</th><th>When</th><th>Advertiser</th><th>Status</th><th /></tr></thead>
+            <tbody>
+              {data.requested.map((i) => (
+                <tr key={i.id}>
+                  <td>
+                    <Link to={`/listings/${i.listing_id}`}>{i.listing_title}</Link>
+                    <div className="fine">{i.address ? `${i.address}, ` : ''}{i.area}, {i.city}</div>
+                  </td>
+                  <td>{formatDate(i.preferred_date)}<div className="fine">{i.preferred_time}</div></td>
+                  <td>{i.advertiser_name}{i.advertiser_phone && <div className="fine">{i.advertiser_phone}</div>}</td>
+                  <td><Status value={i.status} />{i.advertiser_note && <div className="fine">{i.advertiser_note}</div>}</td>
+                  <td className="actions">
+                    {['requested', 'confirmed'].includes(i.status) && (
+                      <button className="btn btn-sm" onClick={() => update(i.id, 'cancelled')}>Cancel</button>
+                    )}
+                    {i.status === 'completed' && <Link className="btn btn-sm" to={`/agents/${i.owner_id}`}>Review</Link>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+    </>
+  );
+}
+
+function Deals() {
+  const { isAdvertiser } = useAuth();
+  const [data, setData] = useState(null);
+  const [listings, setListings] = useState([]);
+  const [error, setError] = useState('');
+  const [show, setShow] = useState(false);
+  const load = useCallback(() => api('/transactions/mine').then(setData).catch((e) => setError(e.message)), []);
+  useEffect(() => {
+    load();
+    if (isAdvertiser) api('/listings/mine').then((d) => setListings(d.listings));
+  }, [load, isAdvertiser]);
+
+  async function respond(id, decision) {
+    try {
+      await api(`/transactions/${id}/respond`, { method: 'POST', body: { decision } });
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function record(e) {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.currentTarget));
+    try {
+      await api('/transactions', { method: 'POST', body: f });
+      setShow(false);
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  if (!data) return error ? <ErrorText error={error} /> : <Loading />;
+
+  return (
+    <>
+      <p className="fine">
+        Deals count toward an advertiser's public reputation only after the client confirms them. Confirmed clients can leave a review.
+      </p>
+      <ErrorText error={error} />
+      {data.asClient.length > 0 && (
+        <section>
+          <h2>Deals recorded with me</h2>
+          <table className="table">
+            <thead><tr><th>Advertiser</th><th>Property</th><th>Amount</th><th>Status</th><th /></tr></thead>
+            <tbody>
+              {data.asClient.map((t) => (
+                <tr key={t.id}>
+                  <td><Link to={`/agents/${t.agent_id}`}>{t.agent_name}</Link></td>
+                  <td>{t.listing_title}</td>
+                  <td>{naira(t.amount)}</td>
+                  <td><Status value={t.status} /></td>
+                  <td className="actions">
+                    {t.status === 'pending_client' && <>
+                      <button className="btn btn-sm btn-primary" onClick={() => respond(t.id, 'confirmed')}>Yes, this happened</button>
+                      <button className="btn btn-sm" onClick={() => respond(t.id, 'disputed')}>Dispute</button>
+                    </>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+      {isAdvertiser && (
+        <section>
+          <div className="row-between">
+            <h2>Deals I closed</h2>
+            <button className="btn btn-sm btn-primary" onClick={() => setShow(true)}>Record a deal</button>
+          </div>
+          {data.asAgent.length === 0 ? <Empty>No deals recorded yet.</Empty> : (
+            <table className="table">
+              <thead><tr><th>Client</th><th>Property</th><th>Amount</th><th>Status</th></tr></thead>
+              <tbody>
+                {data.asAgent.map((t) => (
+                  <tr key={t.id}>
+                    <td>{t.client_name}</td><td>{t.listing_title}</td><td>{naira(t.amount)}</td><td><Status value={t.status} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      )}
+      {!isAdvertiser && data.asClient.length === 0 && <Empty>No deals yet.</Empty>}
+      {show && (
+        <Modal title="Record a closed deal" onClose={() => setShow(false)}>
+          <form className="form" onSubmit={record}>
+            <label>Property
+              <select name="listingId" required>
+                {listings.map((l) => <option key={l.id} value={l.id}>{l.title}</option>)}
+              </select>
+            </label>
+            <label>Client's email (they must have an account)<input type="email" name="clientEmail" required /></label>
+            <label>Deal type
+              <select name="kind"><option value="rent">Rent</option><option value="sale">Sale</option><option value="shortlet">Shortlet</option></select>
+            </label>
+            <label>Amount (₦)<input type="number" name="amount" min="1" required /></label>
+            <button className="btn btn-primary">Send to client for confirmation</button>
+          </form>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+function Billing() {
+  const [payments, setPayments] = useState(null);
+  useEffect(() => { api('/payments/mine').then((d) => setPayments(d.payments)); }, []);
+  if (!payments) return <Loading />;
+  return (
+    <>
+      <div className="toolbar"><span /><Link className="btn btn-sm" to="/pricing">Plans & pricing</Link></div>
+      {payments.length === 0 ? <Empty>No payments yet.</Empty> : (
+        <table className="table">
+          <thead><tr><th>Date</th><th>Item</th><th>Amount</th><th>Status</th><th>Reference</th></tr></thead>
+          <tbody>
+            {payments.map((p) => (
+              <tr key={p.reference}>
+                <td>{formatDate(p.created_at)}</td>
+                <td>{p.purpose === 'promotion' ? `Feature: ${p.listing_title}` : `${p.plan} subscription`}</td>
+                <td>{naira(p.amount)}</td>
+                <td><Status value={p.status} /></td>
+                <td className="fine">{p.reference}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
+  );
+}
+
+function MyReports() {
+  const [reports, setReports] = useState(null);
+  useEffect(() => { api('/reports/mine').then((d) => setReports(d.reports)); }, []);
+  if (!reports) return <Loading />;
+  if (!reports.length) return <Empty>You haven't reported anything. Use “Report this listing” on any advert that looks wrong.</Empty>;
+  return (
+    <table className="table">
+      <thead><tr><th>Date</th><th>About</th><th>Reason</th><th>Status</th></tr></thead>
+      <tbody>
+        {reports.map((r) => (
+          <tr key={r.id}>
+            <td>{formatDate(r.created_at)}</td>
+            <td>{r.listing_title || 'Advertiser'}</td>
+            <td>{REPORT_REASONS[r.reason]}</td>
+            <td><Status value={r.status} />{r.resolution_note && <div className="fine">{r.resolution_note}</div>}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}

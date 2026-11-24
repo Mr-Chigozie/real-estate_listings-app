@@ -1,0 +1,264 @@
+import { config } from '../config.js';
+import { query } from '../db.js';
+import { naira } from '../utils.js';
+import { background } from './background.js';
+import { sendMail } from './mail.js';
+import { getSettings } from './settings.js';
+
+// Every notification is fire-and-forget: an email failure must never fail the request.
+function fireAndForget(fn) {
+  return (...args) => {
+    background(fn(...args), 'notify');
+  };
+}
+
+const link = (path) => `${config.clientUrl}${path}`;
+const firstName = (name) => name.split(' ')[0];
+
+function compose(name, lines) {
+  return [`Hi ${firstName(name)},`, '', ...lines, '', '— 9jaListings', 'Never pay before you inspect. Report anyone who asks.'].join('\n');
+}
+
+async function getUser(id) {
+  const [user] = await query('SELECT id, name, email FROM users WHERE id = ?', [id]);
+  return user;
+}
+
+export const notifyNewMessage = fireAndForget(async ({ listingId, senderId, recipientId }) => {
+  // Email only for the first unread message in a thread, so a chat doesn't flood the inbox.
+  const [{ unread }] = await query(
+    'SELECT COUNT(*) AS unread FROM messages WHERE listing_id = ? AND sender_id = ? AND recipient_id = ? AND read_at IS NULL',
+    [listingId, senderId, recipientId],
+  );
+  if (Number(unread) > 1) return;
+  const [recipient, sender] = await Promise.all([getUser(recipientId), getUser(senderId)]);
+  const [listing] = await query('SELECT title FROM listings WHERE id = ?', [listingId]);
+  await sendMail({
+    to: recipient.email,
+    subject: `New message about "${listing.title}"`,
+    text: compose(recipient.name, [
+      `${sender.name} sent you a message about "${listing.title}".`,
+      '',
+      `Read and reply: ${link(`/messages?listing=${listingId}&with=${senderId}`)}`,
+    ]),
+  });
+});
+
+const TIME_LABELS = { morning: 'morning (9am–12pm)', afternoon: 'afternoon (12pm–4pm)', evening: 'evening (4pm–6pm)' };
+
+async function loadInspection(id) {
+  const [row] = await query(
+    `SELECT i.*, l.title, l.address, l.area, l.city, l.owner_id FROM inspections i
+     JOIN listings l ON l.id = i.listing_id WHERE i.id = ?`,
+    [id],
+  );
+  return row;
+}
+
+export const notifyInspectionRequested = fireAndForget(async (inspectionId) => {
+  const insp = await loadInspection(inspectionId);
+  const [owner, requester] = await Promise.all([getUser(insp.owner_id), getUser(insp.requester_id)]);
+  await sendMail({
+    to: owner.email,
+    subject: `Inspection request: ${insp.title}`,
+    text: compose(owner.name, [
+      `${requester.name} would like to inspect "${insp.title}" on ${insp.preferred_date}, ${TIME_LABELS[insp.preferred_time]}.`,
+      ...(insp.message ? [`Their note: "${insp.message}"`] : []),
+      '',
+      `Confirm or decline: ${link('/dashboard?tab=inspections')}`,
+    ]),
+  });
+});
+
+const STATUS_MESSAGES = {
+  confirmed: (i) => [
+    `Your inspection of "${i.title}" on ${i.preferred_date}, ${TIME_LABELS[i.preferred_time]}, is confirmed.`,
+    `Address: ${i.address}, ${i.area}, ${i.city}`,
+  ],
+  declined: (i) => [`Your inspection request for "${i.title}" was declined.`],
+  completed: (i) => [
+    `Your inspection of "${i.title}" is marked as completed.`,
+    `You can now leave a review of the advertiser: ${link(`/agents/${i.owner_id}`)}`,
+  ],
+  no_show: (i) => [`The advertiser marked you as a no-show for the inspection of "${i.title}".`],
+};
+
+export const notifyInspectionUpdated = fireAndForget(async (inspectionId, status) => {
+  const insp = await loadInspection(inspectionId);
+  if (status === 'cancelled') {
+    const [owner, requester] = await Promise.all([getUser(insp.owner_id), getUser(insp.requester_id)]);
+    return sendMail({
+      to: owner.email,
+      subject: `Inspection cancelled: ${insp.title}`,
+      text: compose(owner.name, [`${requester.name} cancelled their inspection of "${insp.title}" on ${insp.preferred_date}.`]),
+    });
+  }
+  const requester = await getUser(insp.requester_id);
+  await sendMail({
+    to: requester.email,
+    subject: `Inspection ${status.replace('_', '-')}: ${insp.title}`,
+    text: compose(requester.name, [
+      ...STATUS_MESSAGES[status](insp),
+      insp.advertiser_note ? `Note from the advertiser: "${insp.advertiser_note}"` : '',
+      '',
+      `Your inspections: ${link('/dashboard?tab=inspections')}`,
+    ]),
+  });
+});
+
+export const notifyTransactionRecorded = fireAndForget(async (transactionId) => {
+  const [tx] = await query(
+    'SELECT t.*, l.title FROM transactions t LEFT JOIN listings l ON l.id = t.listing_id WHERE t.id = ?',
+    [transactionId],
+  );
+  const [agent, client] = await Promise.all([getUser(tx.agent_id), getUser(tx.client_id)]);
+  await sendMail({
+    to: client.email,
+    subject: `Please confirm your deal with ${agent.name}`,
+    text: compose(client.name, [
+      `${agent.name} recorded a ${tx.kind} deal with you for "${tx.title}" (${naira(tx.amount)}).`,
+      'If this is correct, please confirm it. If not, dispute it so we can look into it.',
+      '',
+      `Confirm or dispute: ${link('/dashboard?tab=deals')}`,
+    ]),
+  });
+});
+
+export const notifyIdentityDecision = fireAndForget(async (userId, decision, note) => {
+  const user = await getUser(userId);
+  const lines = decision === 'verified'
+    ? ['Your identity has been verified. Any listings waiting for this check are now live.', '', `Dashboard: ${link('/dashboard')}`]
+    : ['We could not verify your identity document.', note ? `Reason: ${note}` : '', '', `Please resubmit: ${link('/account')}`];
+  await sendMail({
+    to: user.email,
+    subject: decision === 'verified' ? 'Your identity is verified' : 'Identity check unsuccessful',
+    text: compose(user.name, lines),
+  });
+});
+
+export const notifyAuthorityDecision = fireAndForget(async (listingId, decision, note) => {
+  const [listing] = await query('SELECT id, title, owner_id FROM listings WHERE id = ?', [listingId]);
+  const owner = await getUser(listing.owner_id);
+  const lines = decision === 'verified'
+    ? [`Your authority to advertise "${listing.title}" is verified. The listing now shows the "Authority verified" badge.`]
+    : [`We could not verify your authority to advertise "${listing.title}".`, note ? `Reason: ${note}` : '', '',
+      `Resubmit a document: ${link(`/listings/${listing.id}/edit`)}`];
+  await sendMail({
+    to: owner.email,
+    subject: decision === 'verified' ? `Authority verified: ${listing.title}` : `Authority check unsuccessful: ${listing.title}`,
+    text: compose(owner.name, lines),
+  });
+});
+
+export const notifyReportResolved = fireAndForget(async (reportId) => {
+  const [report] = await query(
+    'SELECT r.*, l.title FROM reports r LEFT JOIN listings l ON l.id = r.listing_id WHERE r.id = ?',
+    [reportId],
+  );
+  const reporter = await getUser(report.reporter_id);
+  await sendMail({
+    to: reporter.email,
+    subject: 'Update on your report',
+    text: compose(reporter.name, [
+      `Thank you for your report${report.title ? ` about "${report.title}"` : ''}.`,
+      report.status === 'upheld'
+        ? 'Our team reviewed it and took action.'
+        : 'Our team reviewed it and did not find enough evidence to act this time.',
+      report.resolution_note ? `Note: ${report.resolution_note}` : '',
+    ]),
+  });
+});
+
+export const notifyPaymentReceived = fireAndForget(async (paymentId) => {
+  const [payment] = await query(
+    'SELECT p.*, l.title FROM payments p LEFT JOIN listings l ON l.id = p.listing_id WHERE p.id = ?',
+    [paymentId],
+  );
+  const user = await getUser(payment.user_id);
+  const item = payment.purpose === 'promotion' ? `featuring "${payment.title}"` : `the ${payment.plan} plan (30 days)`;
+  await sendMail({
+    to: user.email,
+    subject: `Payment received: ${naira(payment.amount)}`,
+    text: compose(user.name, [
+      `We received ${naira(payment.amount)} for ${item}.`,
+      `Reference: ${payment.reference}`,
+      '',
+      `Billing history: ${link('/dashboard?tab=billing')}`,
+    ]),
+  });
+});
+
+export async function sendFreshnessReminder(listing) {
+  await sendMail({
+    to: listing.email,
+    subject: `Is "${listing.title}" still available?`,
+    text: compose(listing.name, [
+      `Your listing "${listing.title}" will be hidden from search in ${getSettings().listings.freshnessReminderDays} days unless you confirm it is still available.`,
+      '',
+      `Confirm with one click: ${link('/dashboard?tab=listings')}`,
+      'If it has been let or sold, please close the listing from the same page.',
+    ]),
+  });
+}
+
+export async function sendStaleNotice(listing) {
+  await sendMail({
+    to: listing.email,
+    subject: `"${listing.title}" is now hidden from search`,
+    text: compose(listing.name, [
+      `We hid "${listing.title}" because its availability hasn't been confirmed for ${getSettings().listings.freshnessDays} days.`,
+      '',
+      `If it's still available, confirm it to put it back in search: ${link('/dashboard?tab=listings')}`,
+    ]),
+  });
+}
+
+const PERIODS = { year: '/year', month: '/month', night: '/night', total: '' };
+
+export async function sendListingAlert(user, listings) {
+  const lines = listings.flatMap((l) => [
+    `• ${l.title}`,
+    `  ${naira(l.price)}${PERIODS[l.price_period]} · ${l.area}, ${l.city}${l.authority_status === 'verified' ? ' · ✓ Authority verified' : ''}`,
+    `  ${link(`/listings/${l.id}`)}`,
+    '',
+  ]);
+  await sendMail({
+    to: user.email,
+    subject: `${listings.length} new ${listings.length === 1 ? 'property matches' : 'properties match'} what you're looking for`,
+    text: compose(user.name, [
+      'New listings matching your preferences:',
+      '',
+      ...lines,
+      `Change what you're looking for or turn off alerts: ${link('/welcome')}`,
+    ]),
+  });
+}
+
+export const notifyAccountSuspended = fireAndForget(async (userId, reason) => {
+  const user = await getUser(userId);
+  const { supportEmail } = getSettings().site;
+  await sendMail({
+    to: user.email,
+    subject: 'Your 9jaListings account has been suspended',
+    text: compose(user.name, [
+      'Your account has been suspended, and your listings are hidden from search.',
+      `Reason: ${reason}`,
+      '',
+      supportEmail ? `If you think this is a mistake, reply to ${supportEmail}.` : 'If you think this is a mistake, please contact support.',
+    ]),
+  });
+});
+
+export async function sendPasswordReset(user, token) {
+  await sendMail({
+    to: user.email,
+    subject: 'Reset your 9jaListings password',
+    text: compose(user.name, [
+      'We received a request to reset your password. This link works once and expires in 1 hour:',
+      '',
+      link(`/reset-password?token=${token}`),
+      '',
+      "If you didn't ask for this, you can ignore this email; your password won't change.",
+    ]),
+  });
+}
