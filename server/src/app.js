@@ -6,6 +6,7 @@ import { config } from './config.js';
 import { pool } from './db.js';
 import { runListingAlerts } from './jobs/alerts.js';
 import { runFreshnessSweep } from './jobs/freshness.js';
+import { rateLimit } from './middleware/rateLimit.js';
 import { ensureFreshSettings } from './services/settings.js';
 import { readFile } from './services/storage.js';
 import adminRoutes from './routes/admin.js';
@@ -23,6 +24,8 @@ import transactionRoutes from './routes/transactions.js';
 
 // The Express app, shared by the local server (index.js) and Vercel (api/index.js).
 const app = express();
+// On Vercel the real client IP arrives via the proxy's X-Forwarded-For header.
+if (process.env.VERCEL) app.set('trust proxy', 1);
 
 app.use(cors({ origin: config.clientUrl }));
 // rawBody is kept for Paystack webhook signature checks.
@@ -52,6 +55,25 @@ app.get('/api/cron/daily', async (req, res) => {
   const alerts = await runListingAlerts();
   res.json({ freshness, alerts });
 });
+
+// ---------- Rate limits (abuse protection) ----------
+const byEmail = (req) => req.body?.email;
+const limits = [
+  ['/api/auth/login', rateLimit({ name: 'login-ip', max: 30, windowSec: 900 })],
+  ['/api/auth/login', rateLimit({
+    name: 'login-email', max: 8, windowSec: 900, key: byEmail,
+    message: 'Too many sign-in attempts for this account. Wait 15 minutes or reset your password.',
+  })],
+  ['/api/auth/register', rateLimit({ name: 'register', max: 10, windowSec: 3600 })],
+  ['/api/auth/forgot-password', rateLimit({ name: 'forgot-ip', max: 10, windowSec: 3600 })],
+  ['/api/auth/forgot-password', rateLimit({ name: 'forgot-email', max: 3, windowSec: 3600, key: byEmail })],
+  ['/api/auth/reset-password', rateLimit({ name: 'reset', max: 10, windowSec: 3600 })],
+  ['/api/messages', rateLimit({ name: 'messages', max: 30, windowSec: 600, message: 'You are sending messages too quickly. Please slow down.' })],
+  ['/api/reports', rateLimit({ name: 'reports', max: 10, windowSec: 3600 })],
+  ['/api/inspections', rateLimit({ name: 'inspections', max: 20, windowSec: 3600 })],
+  ['/api/agents/:id/reviews', rateLimit({ name: 'reviews', max: 10, windowSec: 3600 })],
+];
+for (const [path, limiter] of limits) app.post(path, limiter);
 
 app.use('/api', maintenanceGuard);
 app.use('/api/settings', settingsRoutes);

@@ -254,3 +254,9 @@ select.btn { width: auto; }
 .hero-shortcuts { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
 .hero-shortcuts a { color: #fff; text-decoration: none; font-size: 0.9rem; font-weight: 600; padding: 6px 12px; border-radius: 99px; background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.25); }
 .hero-shortcuts a:hover, .hero-shortcuts a.active { background: #fff; color: var(--green-dark); }
+
+/* Terms / Privacy pages */
+.legal h2 { font-size: 1.05rem; margin: 22px 0 6px; }
+.legal h2:first-of-type { margin-top: 14px; }
+.legal p, .legal li { line-height: 1.6; }
+.legal ul { padding-left: 20px; margin: 6px 0; }

@@ -96,6 +96,13 @@ export function Register() {
         <label>Email<input type="email" name="email" required autoComplete="email" /></label>
         <label>Phone number<input name="phone" required placeholder="08031234567" autoComplete="tel" /></label>
         <label>Password<input type="password" name="password" required minLength={8} autoComplete="new-password" /></label>
+        <label className="check">
+          <input type="checkbox" required />
+          <span>
+            I agree to the <Link to="/terms" target="_blank">Terms of Use</Link> and{' '}
+            <Link to="/privacy" target="_blank">Privacy Policy</Link>
+          </span>
+        </label>
         {role !== 'seeker' && (
           <p className="fine">
             After signing up you'll verify your identity. Your listings go live once that check is approved.

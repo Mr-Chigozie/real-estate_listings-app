@@ -4,6 +4,7 @@ import { query } from '../db.js';
 import { requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
 import { notifyAuthorityDecision, notifyIdentityDecision, notifyReportResolved } from '../services/notifications.js';
+import { getSettings } from '../services/settings.js';
 import { readFile } from '../services/storage.js';
 import { HttpError, parseId, parseJsonArray } from '../utils.js';
 
@@ -99,14 +100,32 @@ const moderateSchema = z.object({ status: z.enum(['active', 'removed']) });
 router.post('/listings/:id/moderate', async (req, res) => {
   const id = parseId(req.params.id);
   const { status } = moderateSchema.parse(req.body);
-  await query(
-    `UPDATE listings SET status = ?, last_confirmed_at = IF(? = 'active', NOW(), last_confirmed_at),
-       featured_until = IF(? = 'removed', NULL, featured_until)
-     WHERE id = ?`,
-    [status, status, status, id],
+  const [listing] = await query(
+    `SELECT l.status, u.identity_status FROM listings l JOIN users u ON u.id = l.owner_id WHERE l.id = ?`,
+    [id],
   );
-  await audit(req.user.id, `listing.${status === 'active' ? 'restore' : 'remove'}`, `listing #${id}`);
-  res.json({ ok: true });
+  if (!listing) throw new HttpError(404, 'Listing not found');
+
+  if (status === 'removed') {
+    if (listing.status === 'removed') throw new HttpError(409, 'This listing is already removed');
+    await query(`UPDATE listings SET status = 'removed', featured_until = NULL WHERE id = ?`, [id]);
+    await audit(req.user.id, 'listing.remove', `listing #${id}`, `${listing.status} → removed`);
+    return res.json({ ok: true, status: 'removed' });
+  }
+
+  // Restore applies only to listings moderators took down. It must not revive a listing the
+  // owner closed (let/sold/withdrawn) or bypass the identity check.
+  if (!['under_review', 'removed'].includes(listing.status)) {
+    throw new HttpError(409, `Only hidden or removed listings can be restored (this one is ${listing.status})`);
+  }
+  const mustVerify = getSettings().listings.requireIdentityToPublish;
+  const next = listing.identity_status === 'verified' || !mustVerify ? 'active' : 'pending_identity';
+  await query(
+    `UPDATE listings SET status = ?, last_confirmed_at = IF(? = 'active', NOW(), last_confirmed_at) WHERE id = ?`,
+    [next, next, id],
+  );
+  await audit(req.user.id, 'listing.restore', `listing #${id}`, `${listing.status} → ${next}`);
+  res.json({ ok: true, status: next });
 });
 
 const resolveSchema = z.object({

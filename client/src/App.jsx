@@ -12,6 +12,7 @@ import Home from './pages/Home.jsx';
 import ListingDetail from './pages/ListingDetail.jsx';
 import ListingForm from './pages/ListingForm.jsx';
 import { ForgotPassword, Login, Register, ResetPassword } from './pages/AuthPages.jsx';
+import { Privacy, Terms } from './pages/Legal.jsx';
 import Messages from './pages/Messages.jsx';
 import PaymentCallback from './pages/PaymentCallback.jsx';
 import Pricing from './pages/Pricing.jsx';
@@ -135,6 +136,8 @@ export default function App() {
           <Route path="/listings/:id" element={<ListingDetail />} />
           <Route path="/agents/:id" element={<AgentProfile />} />
           <Route path="/pricing" element={<Pricing />} />
+          <Route path="/terms" element={<Terms />} />
+          <Route path="/privacy" element={<Privacy />} />
           <Route path="/welcome" element={features.onboarding ? <Welcome /> : <Navigate to="/" replace />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
@@ -162,6 +165,7 @@ export default function App() {
             © {new Date().getFullYear()} {site.name}
             {site.supportEmail && <> · <a href={`mailto:${site.supportEmail}`}>{site.supportEmail}</a></>}
             {site.supportPhone && <> · <a href={`tel:${site.supportPhone}`}>{site.supportPhone}</a></>}
+            {' · '}<Link to="/terms">Terms</Link>{' · '}<Link to="/privacy">Privacy</Link>
           </div>
         </div>
       </footer>

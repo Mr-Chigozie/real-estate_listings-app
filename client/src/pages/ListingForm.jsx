@@ -46,6 +46,7 @@ export default function ListingForm() {
   const [listing, setListing] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [authorityReset, setAuthorityReset] = useState(false);
 
   useEffect(() => {
     if (!id) return;
@@ -79,7 +80,16 @@ export default function ListingForm() {
     setError('');
     try {
       if (id) {
-        await api(`/listings/${id}`, { method: 'PUT', body: form });
+        const res = await api(`/listings/${id}`, { method: 'PUT', body: form });
+        if (res.authorityReset) {
+          // Stay here so the owner can upload proof for the new location.
+          const d = await api(`/listings/${id}`);
+          setListing(d.listing);
+          setAuthorityReset(true);
+          setBusy(false);
+          window.scrollTo(0, 0);
+          return;
+        }
         navigate(`/listings/${id}`);
       } else {
         const res = await api('/listings', { method: 'POST', body: form });
@@ -102,6 +112,12 @@ export default function ListingForm() {
       )}
       {id && params.get('created') && (
         <div className="notice notice-ok">Listing saved. Add photos and proof of authority below to build trust.</div>
+      )}
+      {authorityReset && (
+        <div className="notice">
+          Changes saved. Because the property's location changed, its "Authority verified" check has been reset.
+          Upload proof of authority for the new location below to get the badge back.
+        </div>
       )}
 
       <form className="form card pad" onSubmit={submit}>
@@ -190,7 +206,7 @@ export default function ListingForm() {
       </form>
 
       {listing && <PhotoManager listing={listing} />}
-      {listing && <AuthorityForm listing={listing} />}
+      {listing && <AuthorityForm key={listing.authority_status} listing={listing} />}
     </div>
   );
 }

@@ -239,8 +239,19 @@ router.put('/:id', requireAuth, async (req, res) => {
   }
   const data = listingSchema.parse(req.body);
   assertNoBlockedPhrases(data.title, data.description);
-  await query('UPDATE listings SET ? WHERE id = ?', [toColumns(data), listing.id]);
-  res.json({ ok: true });
+  const cols = toColumns(data);
+
+  // Proof of authority covers one specific property. If the location changes, the old
+  // document no longer applies, so the check (verified or pending) starts over.
+  const norm = (v) => String(v ?? '').trim().toLowerCase();
+  const locationChanged = ['state', 'city', 'area', 'address'].some((k) => norm(cols[k]) !== norm(listing[k]));
+  const authorityReset = locationChanged && listing.authority_status !== 'unverified';
+  if (authorityReset) {
+    Object.assign(cols, { authority_status: 'unverified', authority_doc_file: null, authority_note: null });
+  }
+
+  await query('UPDATE listings SET ? WHERE id = ?', [cols, listing.id]);
+  res.json({ ok: true, authorityReset });
 });
 
 // ---------- Photos ----------
@@ -280,6 +291,9 @@ router.post('/:id/close', requireAuth, async (req, res) => {
   const listing = await loadOwned(parseId(req.params.id), req.user);
   const { outcome } = closeSchema.parse(req.body);
   if (listing.status === 'removed') throw new HttpError(409, 'This listing was removed by moderators');
+  if (listing.status === 'under_review') {
+    throw new HttpError(409, 'This listing is under review. You can close it once moderators have finished.');
+  }
   await query('UPDATE listings SET status = ?, featured_until = NULL WHERE id = ?', [outcome, listing.id]);
   res.json({ ok: true });
 });

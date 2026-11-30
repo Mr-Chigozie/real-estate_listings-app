@@ -231,3 +231,12 @@ CREATE TABLE IF NOT EXISTS payments (
   CONSTRAINT fk_pay_user FOREIGN KEY (user_id) REFERENCES users(id),
   CONSTRAINT fk_pay_listing FOREIGN KEY (listing_id) REFERENCES listings(id)
 );
+
+-- Request counters for rate limiting (see middleware/rateLimit.js). One row per bucket,
+-- e.g. "login:203.0.113.7"; the count resets when a new time window starts.
+CREATE TABLE IF NOT EXISTS rate_limits (
+  bucket VARCHAR(191) PRIMARY KEY,
+  window_start INT UNSIGNED NOT NULL,
+  hits INT UNSIGNED NOT NULL DEFAULT 1,
+  KEY idx_rate_window (window_start)
+);
