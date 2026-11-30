@@ -3,7 +3,9 @@ import { config } from '../config.js';
 import { query } from '../db.js';
 
 export function signToken(user) {
-  return jwt.sign({ id: user.id, role: user.role }, config.jwtSecret, { expiresIn: '7d' });
+  // iatMs: issue time in milliseconds. The standard `iat` is whole seconds, which can't tell
+  // apart a token issued just before or just after a revocation in the same second.
+  return jwt.sign({ id: user.id, role: user.role, iatMs: Date.now() }, config.jwtSecret, { expiresIn: '7d' });
 }
 
 export async function authOptional(req, _res, next) {
@@ -17,13 +19,20 @@ export async function authOptional(req, _res, next) {
     }
   }
   if (payload) {
+    // Revocation times are converted to epoch milliseconds by MySQL itself, using the same
+    // session time zone NOW() wrote them in, so the result is right whatever zone Node runs in.
     const [user] = await query(
-      'SELECT id, role, status, suspended_reason, password_changed_at, sessions_revoked_at FROM users WHERE id = ?',
+      `SELECT id, role, status, suspended_reason,
+         ROUND(UNIX_TIMESTAMP(password_changed_at) * 1000) AS password_changed_ms,
+         ROUND(UNIX_TIMESTAMP(sessions_revoked_at) * 1000) AS sessions_revoked_ms
+       FROM users WHERE id = ?`,
       [payload.id],
     );
-    // Tokens issued before a password reset or "sign out everywhere" are no longer valid.
-    const issuedAt = payload.iat * 1000;
-    const revoked = [user?.password_changed_at, user?.sessions_revoked_at].some((t) => t && t.getTime() > issuedAt);
+    // Tokens issued before a password reset, suspension or "sign out everywhere" are no longer valid.
+    // Older tokens without iatMs fall back to whole seconds, which errs towards revoking.
+    const issuedAt = payload.iatMs ?? payload.iat * 1000;
+    const revokedAt = Math.max(Number(user?.password_changed_ms) || 0, Number(user?.sessions_revoked_ms) || 0);
+    const revoked = revokedAt > 0 && revokedAt >= issuedAt;
     if (user && !revoked) {
       if (user.status === 'suspended') req.suspended = user.suspended_reason || 'No reason given';
       else req.user = { id: user.id, role: user.role };

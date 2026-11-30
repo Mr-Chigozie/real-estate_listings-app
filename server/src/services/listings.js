@@ -81,9 +81,14 @@ export async function activeListingsByOwner(ownerId) {
 export const LIVE_STATUSES = ['pending_identity', 'active', 'stale', 'under_review'];
 
 export async function effectivePlan(userId) {
-  const [user] = await query('SELECT plan, plan_expires_at FROM users WHERE id = ?', [userId]);
+  // Compared in SQL so the database's clock and time zone are used on both sides
+  // (comparing in Node breaks when Node and MySQL run in different time zones).
+  const [user] = await query(
+    'SELECT plan, (plan_expires_at IS NOT NULL AND plan_expires_at < NOW()) AS expired FROM users WHERE id = ?',
+    [userId],
+  );
   if (!user) return 'free';
-  if (user.plan !== 'free' && user.plan_expires_at && new Date(user.plan_expires_at) < new Date()) return 'free';
+  if (user.plan !== 'free' && Number(user.expired)) return 'free';
   return user.plan;
 }
 

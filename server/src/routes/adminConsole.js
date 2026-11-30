@@ -107,7 +107,7 @@ router.post('/users/:id/suspend', async (req, res) => {
   const user = await loadTarget(id);
   if (user.role === 'admin') throw new HttpError(400, 'Remove this person’s admin role before suspending them');
   await query(
-    `UPDATE users SET status = 'suspended', suspended_reason = ?, suspended_at = NOW(), sessions_revoked_at = NOW() WHERE id = ?`,
+    `UPDATE users SET status = 'suspended', suspended_reason = ?, suspended_at = NOW(), sessions_revoked_at = NOW(3) WHERE id = ?`,
     [reason, id],
   );
   await audit(req.user.id, 'user.suspend', label(user), reason);
@@ -126,7 +126,7 @@ router.post('/users/:id/unsuspend', async (req, res) => {
 router.post('/users/:id/revoke-sessions', async (req, res) => {
   const id = parseId(req.params.id);
   const user = await loadTarget(id);
-  await query('UPDATE users SET sessions_revoked_at = NOW() WHERE id = ?', [id]);
+  await query('UPDATE users SET sessions_revoked_at = NOW(3) WHERE id = ?', [id]);
   await audit(req.user.id, 'user.signout_everywhere', label(user));
   res.json({ ok: true });
 });

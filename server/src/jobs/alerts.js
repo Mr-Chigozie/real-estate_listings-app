@@ -10,7 +10,9 @@ export async function runListingAlerts() {
     `SELECT o.user_id, o.answers, COALESCE(o.last_alert_at, o.completed_at) AS since, u.name, u.email
      FROM onboarding o JOIN users u ON u.id = o.user_id
      WHERE o.alerts_enabled = 1 AND o.completed_at IS NOT NULL AND u.status = 'active'
-       AND (o.last_alert_at IS NULL OR o.last_alert_at < NOW() - INTERVAL 1 DAY)`,
+       AND (o.last_alert_at IS NULL OR o.last_alert_at < NOW() - INTERVAL 23 HOUR)`,
+    // 23 h, not 24: Vercel Cron runs exactly a day apart, and last_alert_at is stamped a few
+    // seconds into each run, so a strict 1-day check skipped every other day.
   );
   let sent = 0;
   for (const sub of subscribers) {

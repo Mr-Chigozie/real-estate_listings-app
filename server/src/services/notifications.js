@@ -175,7 +175,8 @@ export const notifyPaymentReceived = fireAndForget(async (paymentId) => {
     [paymentId],
   );
   const user = await getUser(payment.user_id);
-  const item = payment.purpose === 'promotion' ? `featuring "${payment.title}"` : `the ${payment.plan} plan (30 days)`;
+  const days = getSettings().payments.subscriptionDays;
+  const item = payment.purpose === 'promotion' ? `featuring "${payment.title}"` : `the ${payment.plan} plan (${days} days)`;
   await sendMail({
     to: user.email,
     subject: `Payment received: ${naira(payment.amount)}`,

@@ -22,12 +22,12 @@ await connection.query(`USE \`${database}\``);
 await connection.query(schema);
 
 const ADDED_COLUMNS = [
-  ['users', 'password_changed_at', 'DATETIME NULL AFTER plan_expires_at'],
+  ['users', 'password_changed_at', 'DATETIME(3) NULL AFTER plan_expires_at'],
   ['listings', 'reminder_sent_at', 'DATETIME NULL AFTER last_confirmed_at'],
   ['users', 'status', "ENUM('active','suspended') NOT NULL DEFAULT 'active' AFTER password_changed_at"],
   ['users', 'suspended_reason', 'VARCHAR(255) NULL AFTER status'],
   ['users', 'suspended_at', 'DATETIME NULL AFTER suspended_reason'],
-  ['users', 'sessions_revoked_at', 'DATETIME NULL AFTER suspended_at'],
+  ['users', 'sessions_revoked_at', 'DATETIME(3) NULL AFTER suspended_at'],
   ['users', 'whatsapp', 'TINYINT(1) NOT NULL DEFAULT 1 AFTER phone'],
   ['listings', 'lat', 'DECIMAL(9,6) NULL AFTER address'],
   ['listings', 'lng', 'DECIMAL(9,6) NULL AFTER lat'],
@@ -43,6 +43,25 @@ for (const [table, column, definition] of ADDED_COLUMNS) {
   if (!rows.length) {
     await connection.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${column}\` ${definition}`);
     console.log(`Added ${table}.${column}`);
+  }
+}
+
+// Columns whose type changed after they were first created: [table, column, new definition, check].
+// `check` reads information_schema.COLUMNS and returns true when the column is already up to date.
+const CHANGED_COLUMNS = [
+  // Millisecond precision so a revocation can't round down to before a token issued in the same second.
+  ['users', 'password_changed_at', 'DATETIME(3) NULL', (c) => Number(c.DATETIME_PRECISION) >= 3],
+  ['users', 'sessions_revoked_at', 'DATETIME(3) NULL', (c) => Number(c.DATETIME_PRECISION) >= 3],
+];
+
+for (const [table, column, definition, isCurrent] of CHANGED_COLUMNS) {
+  const [[col]] = await connection.query(
+    'SELECT DATETIME_PRECISION FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+    [database, table, column],
+  );
+  if (col && !isCurrent(col)) {
+    await connection.query(`ALTER TABLE \`${table}\` MODIFY COLUMN \`${column}\` ${definition}`);
+    console.log(`Updated ${table}.${column} to ${definition}`);
   }
 }
 

@@ -30,6 +30,10 @@ router.post('/', privateUpload.array('evidence', 5), async (req, res) => {
     const [listing] = await query('SELECT id, owner_id FROM listings WHERE id = ?', [data.listingId]);
     if (!listing) throw new HttpError(404, 'Listing not found');
     agentId = listing.owner_id;
+  } else {
+    // Reporting an advertiser directly: they must exist and actually be an agent or landlord.
+    const [agent] = await query(`SELECT id FROM users WHERE id = ? AND role IN ('agent', 'landlord')`, [agentId]);
+    if (!agent) throw new HttpError(404, 'Advertiser not found');
   }
   if (agentId === req.user.id) throw new HttpError(400, 'You cannot report yourself');
 

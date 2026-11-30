@@ -182,7 +182,13 @@ router.post('/reports/:id/resolve', async (req, res) => {
   const { status, note, removeListing } = resolveSchema.parse(req.body);
   const [report] = await query('SELECT * FROM reports WHERE id = ?', [id]);
   if (!report) throw new HttpError(404, 'Report not found');
-  await query('UPDATE reports SET status = ?, resolution_note = ?, resolved_at = NOW() WHERE id = ?', [status, note || null, id]);
+  // Only an open report can be resolved, so two moderators can't flip an outcome (and email
+  // the reporter twice) after it has been decided.
+  const result = await query(
+    `UPDATE reports SET status = ?, resolution_note = ?, resolved_at = NOW() WHERE id = ? AND status = 'open'`,
+    [status, note || null, id],
+  );
+  if (!result.affectedRows) throw new HttpError(409, `This report was already ${report.status}`);
   if (status === 'upheld' && removeListing && report.listing_id) {
     await query(`UPDATE listings SET status = 'removed', featured_until = NULL WHERE id = ?`, [report.listing_id]);
     await logListingEvent(report.listing_id, req.user.id, 'moderator_removed', { reason: `report #${id} upheld` });

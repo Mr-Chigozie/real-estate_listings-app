@@ -22,13 +22,13 @@ CREATE TABLE IF NOT EXISTS users (
   plan ENUM('free','pro','agency') NOT NULL DEFAULT 'free',
   plan_expires_at DATETIME NULL,
   -- Login tokens issued before this time are rejected (set on password reset).
-  password_changed_at DATETIME NULL,
+  password_changed_at DATETIME(3) NULL,
   -- Blocking: suspended users can't sign in and their listings are hidden.
   status ENUM('active','suspended') NOT NULL DEFAULT 'active',
   suspended_reason VARCHAR(255) NULL,
   suspended_at DATETIME NULL,
   -- "Sign out everywhere": tokens issued before this time are rejected.
-  sessions_revoked_at DATETIME NULL,
+  sessions_revoked_at DATETIME(3) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 

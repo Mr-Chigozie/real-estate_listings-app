@@ -103,11 +103,17 @@ router.post('/reset-password', async (req, res) => {
     'SELECT id, user_id FROM password_resets WHERE token_hash = ? AND used_at IS NULL AND expires_at > NOW()',
     [hashToken(token)],
   );
-  if (!reset) throw new HttpError(400, 'This reset link is invalid or has expired. Please request a new one.');
+  const invalid = () => new HttpError(400, 'This reset link is invalid or has expired. Please request a new one.');
+  if (!reset) throw invalid();
+
+  // Claim the link atomically before changing anything: if two requests race with the same
+  // link, only the one whose UPDATE matches the unused row goes on to set a password.
+  const claim = await query('UPDATE password_resets SET used_at = NOW() WHERE id = ? AND used_at IS NULL', [reset.id]);
+  if (claim.affectedRows !== 1) throw invalid();
 
   const hash = await bcrypt.hash(password, 10);
-  await query('UPDATE users SET password_hash = ?, password_changed_at = NOW() WHERE id = ?', [hash, reset.user_id]);
-  // Burn this link and any other outstanding ones for the same account.
+  await query('UPDATE users SET password_hash = ?, password_changed_at = NOW(3) WHERE id = ?', [hash, reset.user_id]);
+  // Burn any other outstanding links for the same account.
   await query('UPDATE password_resets SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL', [reset.user_id]);
   res.json({ ok: true });
 });
