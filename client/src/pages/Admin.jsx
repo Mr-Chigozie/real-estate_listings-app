@@ -129,6 +129,34 @@ export default function Admin() {
         </article>
       ))}
 
+      <h2>Possible duplicates ({queue.duplicates.length})</h2>
+      {queue.duplicates.length === 0 ? <Empty>None.</Empty> : queue.duplicates.map((d) => (
+        <article key={d.id} className="card pad">
+          <p>
+            <strong>{d.reason === 'same_photo' ? 'Same photo used on both listings' : 'Same address listed by different advertisers'}</strong>
+            <span className="fine"> · flagged {formatDate(d.created_at)}</span>
+          </p>
+          <div className="dup-pair">
+            {['a', 'b'].map((k) => (
+              <div key={k}>
+                <Link to={`/listings/${d[`${k}_id`]}`}>#{d[`${k}_id`]} {d[`${k}_title`]}</Link>
+                <div className="fine">
+                  {d[`${k}_owner`]} · {d[`${k}_status`]} · listed {formatDate(d[`${k}_created`])}
+                </div>
+                <div className="fine">{d[`${k}_address`]}, {d[`${k}_city`]}</div>
+                <button className="btn btn-sm btn-danger" onClick={() => act(`/admin/flags/${d.id}/resolve`,
+                  { action: 'remove', removeListingId: d[`${k}_id`] }, `Remove listing #${d[`${k}_id`]}?`)}>
+                  Remove #{d[`${k}_id`]}
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="actions">
+            <button className="btn btn-sm" onClick={() => act(`/admin/flags/${d.id}/resolve`, { action: 'dismiss' })}>Not a duplicate</button>
+          </div>
+        </article>
+      ))}
+
       <h2>Listings hidden for review ({queue.underReview.length})</h2>
       {queue.underReview.length === 0 ? <Empty>None.</Empty> : (
         <table className="table">

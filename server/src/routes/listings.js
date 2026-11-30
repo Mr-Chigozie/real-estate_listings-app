@@ -8,6 +8,9 @@ import {
 } from '../services/listings.js';
 import { assertNoBlockedPhrases, getSettings } from '../services/settings.js';
 import { agentStats } from '../services/reputation.js';
+import { assertNotOwnDuplicate, flagAddressDuplicates, flagPhotoDuplicates } from '../services/duplicates.js';
+import { diffColumns, logListingEvent } from '../services/listingEvents.js';
+import { deleteFile } from '../services/storage.js';
 import { HttpError, moveInCost, parseId, parseJsonArray } from '../utils.js';
 
 const router = Router();
@@ -28,6 +31,9 @@ const listingSchema = z
     city: z.string().trim().min(2).max(80),
     area: z.string().trim().min(2).max(120),
     address: z.string().trim().min(5).max(255),
+    // Map pin, optional. Both or neither; must fall inside Nigeria.
+    lat: z.preprocess((v) => (v === '' || v == null ? null : v), z.coerce.number().min(4).max(14).nullable().default(null)),
+    lng: z.preprocess((v) => (v === '' || v == null ? null : v), z.coerce.number().min(2.6).max(14.7).nullable().default(null)),
     price: naira.refine((v) => v > 0, 'Price is required'),
     pricePeriod: z.enum(['year', 'month', 'night', 'total']),
     agencyFee: naira.default(0),
@@ -45,7 +51,8 @@ const listingSchema = z
       (d.listingType === 'rent' && ['year', 'month'].includes(d.pricePeriod)) ||
       (d.listingType === 'shortlet' && d.pricePeriod === 'night'),
     { message: 'Price period does not match listing type', path: ['pricePeriod'] },
-  );
+  )
+  .refine((d) => (d.lat == null) === (d.lng == null), { message: 'Map pin needs both latitude and longitude', path: ['lat'] });
 
 function toColumns(d) {
   return {
@@ -60,6 +67,8 @@ function toColumns(d) {
     city: d.city,
     area: d.area,
     address: d.address,
+    lat: d.lat,
+    lng: d.lng,
     price: d.price,
     price_period: d.pricePeriod,
     agency_fee: d.agencyFee,
@@ -107,9 +116,8 @@ const SORTS = {
 // "Lagos,FCT" -> ['Lagos', 'FCT']
 const csv = (value) => (value ? value.split(',').map((v) => v.trim()).filter(Boolean).slice(0, 10) : []);
 
-router.get('/', async (req, res) => {
-  const f = searchSchema.parse(req.query);
-  const { whereSql, params } = buildSearchWhere({
+function searchFilters(f) {
+  return {
     type: f.type,
     propertyTypes: csv(f.propertyType),
     states: csv(f.state),
@@ -122,7 +130,12 @@ router.get('/', async (req, res) => {
     beds: f.beds,
     verifiedOnly: Boolean(f.verifiedOnly),
     direct: Boolean(f.direct),
-  });
+  };
+}
+
+router.get('/', async (req, res) => {
+  const f = searchSchema.parse(req.query);
+  const { whereSql, params } = buildSearchWhere(searchFilters(f));
   const rows = await query(
     `SELECT ${CARD_FIELDS} FROM listings l JOIN users u ON u.id = l.owner_id
      WHERE ${whereSql} ORDER BY featured DESC, ${SORTS[f.sort]} LIMIT ? OFFSET ?`,
@@ -130,6 +143,24 @@ router.get('/', async (req, res) => {
   );
   const [{ total }] = await query(`SELECT COUNT(*) AS total FROM listings l WHERE ${whereSql}`, params);
   res.json({ listings: rows.map(toCard), total: Number(total), page: f.page, pageSize: f.pageSize });
+});
+
+// Map view: every matching listing that has a pin (up to 500), with ~1 km precision only.
+router.get('/map', async (req, res) => {
+  const f = searchSchema.parse(req.query);
+  const { whereSql, params } = buildSearchWhere(searchFilters(f));
+  const rows = await query(
+    `SELECT l.id, l.title, l.listing_type, l.price, l.price_period, l.bedrooms, l.area, l.city,
+       ROUND(l.lat, 2) AS lat, ROUND(l.lng, 2) AS lng
+     FROM listings l WHERE ${whereSql} AND l.lat IS NOT NULL AND l.lng IS NOT NULL
+     ORDER BY l.last_confirmed_at DESC LIMIT 500`,
+    params,
+  );
+  const [{ total }] = await query(`SELECT COUNT(*) AS total FROM listings l WHERE ${whereSql}`, params);
+  res.json({
+    points: rows.map((r) => ({ ...r, lat: Number(r.lat), lng: Number(r.lng) })),
+    total: Number(total),
+  });
 });
 
 // LGAs / cities that currently have live listings, for the search filter.
@@ -262,6 +293,10 @@ router.get('/:id', authOptional, async (req, res) => {
       featured: Boolean(rest.featured),
       direct: listing.owner_role === 'landlord' && Number(listing.agency_fee) === 0,
       address: addressVisible ? listing.address : null,
+      // Exact pin only where the address is visible; otherwise ~1 km (2 decimal places).
+      lat: listing.lat == null ? null : Number(addressVisible ? listing.lat : Number(listing.lat).toFixed(2)),
+      lng: listing.lng == null ? null : Number(addressVisible ? listing.lng : Number(listing.lng).toFixed(2)),
+      exact_location: Boolean(addressVisible),
       views: isOwner ? listing.views : undefined,
       authority_note: isOwner ? listing.authority_note : undefined,
       images,
@@ -286,10 +321,13 @@ router.post('/', requireRole('agent', 'landlord'), async (req, res) => {
   }
   const [user] = await query('SELECT identity_status FROM users WHERE id = ?', [req.user.id]);
   const cols = { ...toColumns(data), owner_id: req.user.id };
+  await assertNotOwnDuplicate({ ownerId: req.user.id, cols });
   const mustVerify = getSettings().listings.requireIdentityToPublish;
   cols.status = user.identity_status === 'verified' || !mustVerify ? 'active' : 'pending_identity';
 
   const result = await query('INSERT INTO listings SET ?, last_confirmed_at = NOW()', [cols]);
+  await logListingEvent(result.insertId, req.user.id, 'created', { status: cols.status, title: cols.title });
+  await flagAddressDuplicates({ listingId: result.insertId, ownerId: req.user.id, cols });
   res.status(201).json({ id: result.insertId, status: cols.status });
 });
 
@@ -301,6 +339,7 @@ router.put('/:id', requireAuth, async (req, res) => {
   const data = listingSchema.parse(req.body);
   assertNoBlockedPhrases(data.title, data.description);
   const cols = toColumns(data);
+  await assertNotOwnDuplicate({ ownerId: listing.owner_id, cols, excludeId: listing.id });
 
   // Proof of authority covers one specific property. If the location changes, the old
   // document no longer applies, so the check (verified or pending) starts over.
@@ -311,7 +350,12 @@ router.put('/:id', requireAuth, async (req, res) => {
     Object.assign(cols, { authority_status: 'unverified', authority_doc_file: null, authority_note: null });
   }
 
+  const changes = diffColumns(listing, cols);
   await query('UPDATE listings SET ? WHERE id = ?', [cols, listing.id]);
+  if (Object.keys(changes).length) {
+    await logListingEvent(listing.id, req.user.id, 'updated', { changes, ...(authorityReset && { authorityReset: true }) });
+  }
+  if (locationChanged) await flagAddressDuplicates({ listingId: listing.id, ownerId: listing.owner_id, cols });
   res.json({ ok: true, authorityReset });
 });
 
@@ -324,15 +368,25 @@ router.post('/:id/images', requireAuth, imageUpload.array('images', 8), async (r
   const maxPhotos = getSettings().listings.maxPhotos;
   if (Number(count) + files.length > maxPhotos) throw new HttpError(400, `A listing can have at most ${maxPhotos} photos`);
 
-  const values = files.map((f, i) => [listing.id, `/uploads/public/${f.filename}`, Number(count) + i]);
-  await query('INSERT INTO listing_images (listing_id, url, position) VALUES ?', [values]);
+  const values = files.map((f, i) => [listing.id, `/uploads/public/${f.filename}`, Number(count) + i, f.hash]);
+  await query('INSERT INTO listing_images (listing_id, url, position, hash) VALUES ?', [values]);
+  await logListingEvent(listing.id, req.user.id, 'photos_added', { count: files.length });
+  await flagPhotoDuplicates({ listingId: listing.id, ownerId: listing.owner_id, hashes: files.map((f) => f.hash) });
   const images = await query('SELECT id, url FROM listing_images WHERE listing_id = ? ORDER BY position, id', [listing.id]);
   res.json({ images });
 });
 
 router.delete('/:id/images/:imageId', requireAuth, async (req, res) => {
   const listing = await loadOwned(parseId(req.params.id), req.user);
-  await query('DELETE FROM listing_images WHERE id = ? AND listing_id = ?', [parseId(req.params.imageId), listing.id]);
+  const imageId = parseId(req.params.imageId);
+  const [image] = await query('SELECT url FROM listing_images WHERE id = ? AND listing_id = ?', [imageId, listing.id]);
+  if (!image) throw new HttpError(404, 'Photo not found');
+  await query('DELETE FROM listing_images WHERE id = ?', [imageId]);
+  // Remove the file too, so a deleted photo can't still be opened from its old link.
+  const name = image.url.split('/').pop();
+  const [{ inUse }] = await query('SELECT COUNT(*) AS inUse FROM listing_images WHERE url = ?', [image.url]);
+  if (!Number(inUse)) await deleteFile(name, 'public');
+  await logListingEvent(listing.id, req.user.id, 'photo_removed', { image: name });
   res.json({ ok: true });
 });
 
@@ -343,6 +397,7 @@ router.post('/:id/confirm', requireAuth, async (req, res) => {
     throw new HttpError(409, 'Only live or stale listings can be confirmed as available');
   }
   await query(`UPDATE listings SET status = 'active', last_confirmed_at = NOW() WHERE id = ?`, [listing.id]);
+  await logListingEvent(listing.id, req.user.id, 'confirmed', { from: listing.status });
   res.json({ ok: true });
 });
 
@@ -356,6 +411,7 @@ router.post('/:id/close', requireAuth, async (req, res) => {
     throw new HttpError(409, 'This listing is under review. You can close it once moderators have finished.');
   }
   await query('UPDATE listings SET status = ?, featured_until = NULL WHERE id = ?', [outcome, listing.id]);
+  await logListingEvent(listing.id, req.user.id, 'closed', { from: listing.status, to: outcome });
   res.json({ ok: true });
 });
 
@@ -374,7 +430,22 @@ router.post('/:id/authority', requireAuth, privateUpload.single('document'), asy
      WHERE id = ?`,
     [authorityType, req.file.filename, listing.id],
   );
+  await logListingEvent(listing.id, req.user.id, 'authority_submitted', { authorityType });
   res.json({ ok: true });
+});
+
+// ---------- History (owner or admin) ----------
+router.get('/:id/history', requireAuth, async (req, res) => {
+  const listing = await loadOwned(parseId(req.params.id), req.user);
+  const rows = await query(
+    `SELECT e.id, e.action, e.details, e.created_at, e.actor_id, u.name AS actor_name, u.role AS actor_role
+     FROM listing_events e LEFT JOIN users u ON u.id = e.actor_id
+     WHERE e.listing_id = ? ORDER BY e.id DESC LIMIT 200`,
+    [listing.id],
+  );
+  res.json({
+    events: rows.map((r) => ({ ...r, details: typeof r.details === 'string' ? JSON.parse(r.details) : r.details })),
+  });
 });
 
 export default router;

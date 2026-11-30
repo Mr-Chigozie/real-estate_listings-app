@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { useSettings } from '../settings.jsx';
 import { Cover } from '../components/ListingCard.jsx';
+import { ListingLocationMap } from '../components/Map.jsx';
 import { PriceBreakdown } from '../components/PriceBreakdown.jsx';
 import { ReportForm } from '../components/ReportForm.jsx';
 import { TrustBadges } from '../components/TrustBadges.jsx';
@@ -82,6 +83,16 @@ export default function ListingDetail() {
           <p className="prewrap">{l.description}</p>
         </section>
 
+        {l.lat != null && l.lng != null && (
+          <section>
+            <h2>Location</h2>
+            <ListingLocationMap lat={l.lat} lng={l.lng} exact={l.exact_location} />
+            {!l.exact_location && (
+              <p className="fine">Approximate area. The exact location is shared once the advertiser confirms your inspection.</p>
+            )}
+          </section>
+        )}
+
         {l.direct && (
           <div className="notice notice-ok">
             <strong>No agency fee.</strong> You’ll deal directly with the landlord. If anyone asks you for an agency or
@@ -120,6 +131,7 @@ export default function ListingDetail() {
               <Link className="btn btn-primary" to={`/listings/${l.id}/edit`}>Edit listing</Link>
               <Link className="btn" to="/dashboard">Manage in dashboard</Link>
               {l.views !== undefined && <p className="fine">{l.views} views</p>}
+              <ListingHistory listingId={l.id} />
             </div>
           ) : (
             <div className="stack">
@@ -240,5 +252,71 @@ function InspectionForm({ listingId, onDone }) {
       <ErrorText error={error} />
       <button className="btn btn-primary" disabled={busy}>Send request</button>
     </form>
+  );
+}
+
+const EVENT_LABELS = {
+  created: 'Listing created',
+  updated: 'Details edited',
+  photos_added: 'Photos added',
+  photo_removed: 'Photo removed',
+  confirmed: 'Confirmed still available',
+  closed: 'Closed',
+  authority_submitted: 'Proof of authority submitted',
+  authority_verified: 'Authority verified by moderators',
+  authority_rejected: 'Authority rejected by moderators',
+  auto_hidden: 'Hidden automatically after reports',
+  moderator_removed: 'Removed by moderators',
+  moderator_restored: 'Restored by moderators',
+};
+
+const FIELD_LABELS = {
+  title: 'Title', description: 'Description', listing_type: 'Listing type', property_type: 'Property type',
+  bedrooms: 'Bedrooms', bathrooms: 'Bathrooms', furnishing: 'Furnishing', state: 'State', city: 'LGA / city',
+  area: 'Area', address: 'Address', lat: 'Map pin (lat)', lng: 'Map pin (lng)', price: 'Price', price_period: 'Price period',
+  agency_fee: 'Agency fee', legal_fee: 'Legal fee', caution_deposit: 'Caution deposit', service_charge: 'Service charge',
+  other_charges: 'Other charges',
+};
+
+// Owner/admin only: everything that has happened to this listing, newest first.
+function ListingHistory({ listingId }) {
+  const [events, setEvents] = useState(null);
+  const [error, setError] = useState('');
+
+  function onToggle(e) {
+    if (e.currentTarget.open && !events) {
+      api(`/listings/${listingId}/history`).then((d) => setEvents(d.events)).catch((err) => setError(err.message));
+    }
+  }
+
+  return (
+    <details onToggle={onToggle}>
+      <summary>Listing history</summary>
+      <ErrorText error={error} />
+      {!events && !error && <Loading />}
+      {events && events.length === 0 && <p className="fine">No changes recorded yet.</p>}
+      {events && events.length > 0 && (
+        <ul className="history">
+          {events.map((e) => (
+            <li key={e.id}>
+              <strong>{EVENT_LABELS[e.action] || e.action}</strong>
+              {e.details?.to && ` (${e.details.to})`}
+              <div className="fine">
+                {formatDate(e.created_at)} · {e.actor_name ? `${e.actor_name}${e.actor_role === 'admin' ? ' (moderator)' : ''}` : 'System'}
+                {e.details?.reason && ` · ${e.details.reason}`}
+              </div>
+              {e.details?.changes && (
+                <ul className="changes">
+                  {Object.entries(e.details.changes).map(([field, [before, after]]) => (
+                    <li key={field}>{FIELD_LABELS[field] || field}: {before ?? '—'} → {after ?? '—'}</li>
+                  ))}
+                </ul>
+              )}
+              {e.details?.authorityReset && <div className="fine">Authority check reset (location changed)</div>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
   );
 }

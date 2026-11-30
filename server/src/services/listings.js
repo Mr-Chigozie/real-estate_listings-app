@@ -8,7 +8,7 @@ export const DIRECT_SQL = `u.role = 'landlord' AND l.agency_fee = 0`;
 
 export const CARD_FIELDS = `
   l.id, l.title, l.listing_type, l.property_type, l.bedrooms, l.bathrooms, l.furnishing,
-  l.state, l.city, l.area, l.price, l.price_period, l.agency_fee, l.legal_fee,
+  l.state, l.city, l.area, ROUND(l.lat, 2) AS lat, ROUND(l.lng, 2) AS lng, l.price, l.price_period, l.agency_fee, l.legal_fee,
   l.caution_deposit, l.service_charge, l.other_charges, l.status,
   l.authority_status, l.last_confirmed_at, l.created_at,
   (l.featured_until IS NOT NULL AND l.featured_until > NOW()) AS featured,

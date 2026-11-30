@@ -29,6 +29,9 @@ const ADDED_COLUMNS = [
   ['users', 'suspended_at', 'DATETIME NULL AFTER suspended_reason'],
   ['users', 'sessions_revoked_at', 'DATETIME NULL AFTER suspended_at'],
   ['users', 'whatsapp', 'TINYINT(1) NOT NULL DEFAULT 1 AFTER phone'],
+  ['listings', 'lat', 'DECIMAL(9,6) NULL AFTER address'],
+  ['listings', 'lng', 'DECIMAL(9,6) NULL AFTER lat'],
+  ['listing_images', 'hash', 'CHAR(64) NULL AFTER position'],
   ['listings', 'furnishing', "ENUM('unfurnished','semi_furnished','furnished') NULL AFTER bathrooms"],
 ];
 
@@ -40,6 +43,22 @@ for (const [table, column, definition] of ADDED_COLUMNS) {
   if (!rows.length) {
     await connection.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${column}\` ${definition}`);
     console.log(`Added ${table}.${column}`);
+  }
+}
+
+// Indexes added after a table was first created (CREATE TABLE IF NOT EXISTS won't add them).
+const ADDED_INDEXES = [
+  ['listing_images', 'idx_images_hash', '(hash)'],
+];
+
+for (const [table, index, columns] of ADDED_INDEXES) {
+  const [rows] = await connection.query(
+    'SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND INDEX_NAME = ?',
+    [database, table, index],
+  );
+  if (!rows.length) {
+    await connection.query(`ALTER TABLE \`${table}\` ADD INDEX \`${index}\` ${columns}`);
+    console.log(`Added index ${table}.${index}`);
   }
 }
 

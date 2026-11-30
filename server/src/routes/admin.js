@@ -4,6 +4,7 @@ import { query } from '../db.js';
 import { requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
 import { notifyAuthorityDecision, notifyIdentityDecision, notifyReportResolved } from '../services/notifications.js';
+import { logListingEvent } from '../services/listingEvents.js';
 import { getSettings } from '../services/settings.js';
 import { readFile } from '../services/storage.js';
 import { HttpError, parseId, parseJsonArray } from '../utils.js';
@@ -34,9 +35,21 @@ router.get('/queue', async (_req, res) => {
     `SELECT l.id, l.title, u.name AS owner_name FROM listings l JOIN users u ON u.id = l.owner_id
      WHERE l.status = 'under_review' ORDER BY l.updated_at ASC`,
   );
+  const duplicates = await query(
+    `SELECT f.id, f.reason, f.created_at,
+       a.id AS a_id, a.title AS a_title, a.status AS a_status, a.address AS a_address, a.city AS a_city, a.created_at AS a_created,
+       ua.id AS a_owner_id, ua.name AS a_owner,
+       b.id AS b_id, b.title AS b_title, b.status AS b_status, b.address AS b_address, b.city AS b_city, b.created_at AS b_created,
+       ub.id AS b_owner_id, ub.name AS b_owner
+     FROM listing_flags f
+     JOIN listings a ON a.id = f.listing_id JOIN users ua ON ua.id = a.owner_id
+     JOIN listings b ON b.id = f.other_listing_id JOIN users ub ON ub.id = b.owner_id
+     WHERE f.status = 'open' ORDER BY f.id ASC LIMIT 100`,
+  );
   res.json({
     identities,
     authorities,
+    duplicates,
     reports: reports.map((r) => ({ ...r, evidence: parseJsonArray(r.evidence) })),
     underReview,
   });
@@ -92,6 +105,7 @@ router.post('/listings/:id/authority', async (req, res) => {
   if (!result.affectedRows) throw new HttpError(404, 'No pending authority check for this listing');
   notifyAuthorityDecision(id, decision, note);
   await audit(req.user.id, `authority.${decision}`, `listing #${id}`, note);
+  await logListingEvent(id, req.user.id, `authority_${decision}`, note ? { note } : null);
   res.json({ ok: true });
 });
 
@@ -110,6 +124,7 @@ router.post('/listings/:id/moderate', async (req, res) => {
     if (listing.status === 'removed') throw new HttpError(409, 'This listing is already removed');
     await query(`UPDATE listings SET status = 'removed', featured_until = NULL WHERE id = ?`, [id]);
     await audit(req.user.id, 'listing.remove', `listing #${id}`, `${listing.status} → removed`);
+    await logListingEvent(id, req.user.id, 'moderator_removed', { from: listing.status });
     return res.json({ ok: true, status: 'removed' });
   }
 
@@ -125,7 +140,35 @@ router.post('/listings/:id/moderate', async (req, res) => {
     [next, next, id],
   );
   await audit(req.user.id, 'listing.restore', `listing #${id}`, `${listing.status} → ${next}`);
+  await logListingEvent(id, req.user.id, 'moderator_restored', { from: listing.status, to: next });
   res.json({ ok: true, status: next });
+});
+
+// Possible duplicates: "not a duplicate" (dismiss) or remove one of the two listings.
+const flagSchema = z.object({
+  action: z.enum(['dismiss', 'remove']),
+  removeListingId: z.coerce.number().int().positive().optional(),
+});
+
+router.post('/flags/:id/resolve', async (req, res) => {
+  const id = parseId(req.params.id);
+  const { action, removeListingId } = flagSchema.parse(req.body);
+  const [flag] = await query(`SELECT * FROM listing_flags WHERE id = ? AND status = 'open'`, [id]);
+  if (!flag) throw new HttpError(404, 'No open duplicate flag with this id');
+  if (action === 'remove') {
+    if (![flag.listing_id, flag.other_listing_id].includes(removeListingId)) {
+      throw new HttpError(400, 'Choose one of the two flagged listings to remove');
+    }
+    await query(`UPDATE listings SET status = 'removed', featured_until = NULL WHERE id = ?`, [removeListingId]);
+    await logListingEvent(removeListingId, req.user.id, 'moderator_removed', { reason: `duplicate (${flag.reason})` });
+  }
+  await query(
+    `UPDATE listing_flags SET status = ?, resolved_by = ?, resolved_at = NOW() WHERE id = ? AND status = 'open'`,
+    [action === 'remove' ? 'actioned' : 'dismissed', req.user.id, id],
+  );
+  await audit(req.user.id, `duplicate.${action}`, `listings #${flag.listing_id} & #${flag.other_listing_id}`,
+    action === 'remove' ? `removed #${removeListingId}` : flag.reason);
+  res.json({ ok: true });
 });
 
 const resolveSchema = z.object({
@@ -142,6 +185,7 @@ router.post('/reports/:id/resolve', async (req, res) => {
   await query('UPDATE reports SET status = ?, resolution_note = ?, resolved_at = NOW() WHERE id = ?', [status, note || null, id]);
   if (status === 'upheld' && removeListing && report.listing_id) {
     await query(`UPDATE listings SET status = 'removed', featured_until = NULL WHERE id = ?`, [report.listing_id]);
+    await logListingEvent(report.listing_id, req.user.id, 'moderator_removed', { reason: `report #${id} upheld` });
   }
   notifyReportResolved(id);
   await audit(req.user.id, `report.${status}`, `report #${id}`, [note, removeListing && 'listing removed'].filter(Boolean).join(' · ') || null);

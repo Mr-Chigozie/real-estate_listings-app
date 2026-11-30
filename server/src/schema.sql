@@ -87,6 +87,9 @@ CREATE TABLE IF NOT EXISTS listings (
   city VARCHAR(80) NOT NULL,
   area VARCHAR(120) NOT NULL,
   address VARCHAR(255) NOT NULL,
+  -- Map pin. Exact only for the owner and confirmed inspections; others get ~1 km precision.
+  lat DECIMAL(9,6) NULL,
+  lng DECIMAL(9,6) NULL,
   -- Transparent pricing: every charge is stored separately
   price BIGINT UNSIGNED NOT NULL,
   price_period ENUM('year','month','night','total') NOT NULL,
@@ -119,6 +122,9 @@ CREATE TABLE IF NOT EXISTS listing_images (
   listing_id INT UNSIGNED NOT NULL,
   url VARCHAR(255) NOT NULL,
   position SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  -- SHA-256 of the file, to spot the same photo reused on another advertiser's listing.
+  hash CHAR(64) NULL,
+  INDEX idx_images_hash (hash),
   CONSTRAINT fk_images_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE
 );
 
@@ -253,4 +259,33 @@ CREATE TABLE IF NOT EXISTS saved_listings (
   INDEX idx_saved_listing (listing_id),
   CONSTRAINT fk_saved_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
   CONSTRAINT fk_saved_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE
+);
+
+-- Possible duplicate listings for moderators: the same address listed by different advertisers,
+-- or the same photo file used on another advertiser's listing.
+CREATE TABLE IF NOT EXISTS listing_flags (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  listing_id INT UNSIGNED NOT NULL,
+  other_listing_id INT UNSIGNED NOT NULL,
+  reason ENUM('same_address','same_photo') NOT NULL,
+  status ENUM('open','dismissed','actioned') NOT NULL DEFAULT 'open',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  resolved_by INT UNSIGNED NULL,
+  resolved_at DATETIME NULL,
+  UNIQUE KEY uq_flag (listing_id, other_listing_id, reason),
+  INDEX idx_flags_status (status),
+  CONSTRAINT fk_flag_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE,
+  CONSTRAINT fk_flag_other FOREIGN KEY (other_listing_id) REFERENCES listings(id) ON DELETE CASCADE
+);
+
+-- History of every change to a listing, by its owner or by moderators.
+CREATE TABLE IF NOT EXISTS listing_events (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  listing_id INT UNSIGNED NOT NULL,
+  actor_id INT UNSIGNED NULL,
+  action VARCHAR(40) NOT NULL,
+  details JSON NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_events_listing (listing_id, id),
+  CONSTRAINT fk_event_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE
 );

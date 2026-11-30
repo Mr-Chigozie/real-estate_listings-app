@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
+import { LocationPicker } from '../components/Map.jsx';
 import { ErrorText, Loading, Status } from '../components/ui.jsx';
 import { AUTHORITY_TYPES, FURNISHING, NIGERIAN_STATES, PROPERTY_TYPES, naira } from '../format.js';
 import { useSettings } from '../settings.jsx';
@@ -14,7 +15,7 @@ const PERIODS = {
 
 const EMPTY = {
   title: '', description: '', listingType: 'rent', propertyType: 'flat', bedrooms: 1, bathrooms: 1, furnishing: '',
-  state: 'Lagos', city: '', area: '', address: '', price: '', pricePeriod: 'year',
+  state: 'Lagos', city: '', area: '', address: '', lat: null, lng: null, price: '', pricePeriod: 'year',
   agencyFee: 0, legalFee: 0, cautionDeposit: 0, serviceCharge: 0, otherCharges: [],
 };
 
@@ -32,6 +33,7 @@ function fromListing(l) {
   return {
     title: l.title, description: l.description, listingType: l.listing_type, propertyType: l.property_type,
     bedrooms: l.bedrooms, bathrooms: l.bathrooms, furnishing: l.furnishing || '', state: l.state, city: l.city, area: l.area, address: l.address,
+    lat: l.lat ?? null, lng: l.lng ?? null,
     price: l.price, pricePeriod: l.price_period, agencyFee: l.agency_fee, legalFee: l.legal_fee,
     cautionDeposit: l.caution_deposit, serviceCharge: l.service_charge, otherCharges: l.other_charges || [],
   };
@@ -178,6 +180,11 @@ export default function ListingForm() {
         <label>Street address<input value={form.address} onChange={set('address')} required />
           <span className="fine">Only shown to people whose inspection you confirm.</span>
         </label>
+        <div className="field">
+          <span>Map pin (recommended)</span>
+          <LocationPicker lat={form.lat} lng={form.lng} stateName={form.state}
+            onChange={(lat, lng) => setForm((f) => ({ ...f, lat, lng }))} />
+        </div>
 
         <h2>Price and every charge</h2>
         <p className="fine">List all fees. Renters see the full move-in total, and undisclosed charges can be reported.</p>

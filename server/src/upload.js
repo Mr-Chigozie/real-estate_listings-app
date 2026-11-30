@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import multer from 'multer';
 import { config } from './config.js';
 import { background } from './services/background.js';
@@ -24,6 +25,7 @@ function makeUpload(visibility, types, maxFiles) {
   async function persist(req, res, next) {
     const files = req.file ? [req.file] : req.files || [];
     for (const file of files) {
+      file.hash = crypto.createHash('sha256').update(file.buffer).digest('hex');
       file.filename = await saveFile({ buffer: file.buffer, mime: file.mimetype, ext: types[file.mimetype], visibility });
       file.buffer = null;
     }

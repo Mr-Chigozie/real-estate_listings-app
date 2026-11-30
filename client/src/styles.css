@@ -106,6 +106,8 @@ input[type='checkbox'] { width: auto; }
 select.btn { width: auto; }
 .form { display: flex; flex-direction: column; gap: 14px; }
 .form label { display: flex; flex-direction: column; gap: 4px; font-weight: 500; font-size: 0.92rem; }
+.form .field { display: flex; flex-direction: column; gap: 4px; font-weight: 500; font-size: 0.92rem; }
+.form .field .fine, .form .field button { font-weight: 400; }
 .form h2 { margin-top: 0.75em; }
 .total-line { background: var(--green-soft); padding: 12px; border-radius: 8px; }
 .auth-box { max-width: 440px; margin: 24px auto; }
@@ -275,3 +277,24 @@ select.btn { width: auto; }
 .btn-whatsapp { background: #1f8f4e; border-color: #1f8f4e; color: #fff; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 .btn-whatsapp:hover { background: #18733e; border-color: #18733e; color: #fff; }
 .unavailable { opacity: 0.6; }
+
+/* Maps */
+.map { height: 260px; border-radius: var(--radius); border: 1px solid var(--line); overflow: hidden; z-index: 0; background: #e8eeea; }
+.map-tall { height: 320px; }
+.map-results { height: 520px; }
+@media (max-width: 640px) { .map-results { height: 420px; } }
+.map-tools { margin-top: 8px; }
+.map-pin span { display: block; width: 22px; height: 22px; margin: 2px; background: var(--green); border: 3px solid #fff;
+  border-radius: 50% 50% 50% 0; transform: rotate(-45deg); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); }
+.map-popup { display: grid; gap: 2px; min-width: 160px; }
+.view-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.view-toggle button { border: 0; background: #fff; padding: 6px 14px; cursor: pointer; font: inherit; }
+.view-toggle button[aria-pressed='true'] { background: var(--green); color: #fff; }
+
+/* Listing history */
+.history { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 10px; font-size: 0.9rem; }
+.history li { border-left: 3px solid var(--line); padding-left: 10px; }
+.history .changes { margin: 4px 0 0; padding-left: 16px; color: var(--muted); }
+.dup-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 640px) { .dup-pair { grid-template-columns: 1fr; } }
+.results-bar { justify-content: flex-end; margin: 4px 0 8px; }

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
+import { logListingEvent } from '../services/listingEvents.js';
 import { getSettings } from '../services/settings.js';
 import { privateUpload } from '../upload.js';
 import { HttpError } from '../utils.js';
@@ -45,7 +46,12 @@ router.post('/', privateUpload.array('evidence', 5), async (req, res) => {
       [data.listingId],
     );
     if (Number(reporters) >= getSettings().listings.autoReviewReportThreshold) {
-      await query(`UPDATE listings SET status = 'under_review' WHERE id = ? AND status IN ('active','stale')`, [data.listingId]);
+      const hidden = await query(
+        `UPDATE listings SET status = 'under_review' WHERE id = ? AND status IN ('active','stale')`, [data.listingId],
+      );
+      if (hidden.affectedRows) {
+        await logListingEvent(data.listingId, null, 'auto_hidden', { reason: `${reporters} users reported it` });
+      }
     }
   }
 

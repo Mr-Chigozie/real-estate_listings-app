@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { ListingCard } from '../components/ListingCard.jsx';
+import { ResultsMap } from '../components/Map.jsx';
 import { OnboardingEntry } from '../onboarding/OnboardingEntry.jsx';
 import { useSettings } from '../settings.jsx';
 import { Empty, ErrorText, Loading } from '../components/ui.jsx';
@@ -35,10 +36,25 @@ export default function Home() {
       .catch(() => setLgas([]));
   }, [stateSel]);
 
+  const mapView = params.get('view') === 'map';
+  const [mapData, setMapData] = useState(null);
+
   useEffect(() => {
     setError('');
-    api(`/listings?${params.toString()}`).then(setData).catch((err) => setError(err.message));
-  }, [params]);
+    if (mapView) {
+      setMapData(null);
+      api(`/listings/map?${params.toString()}`).then(setMapData).catch((err) => setError(err.message));
+    } else {
+      api(`/listings?${params.toString()}`).then(setData).catch((err) => setError(err.message));
+    }
+  }, [params, mapView]);
+
+  function setView(view) {
+    const next = new URLSearchParams(params);
+    next.delete('page');
+    if (view === 'map') next.set('view', 'map'); else next.delete('view');
+    setParams(next);
+  }
 
   function onSearch(e) {
     e.preventDefault();
@@ -49,6 +65,7 @@ export default function Home() {
       // Leave the default sort out of the URL so "More filters" only opens for real filters.
       if (value && !(key === 'sort' && value === 'fresh')) next.set(key, value);
     }
+    if (mapView) next.set('view', 'map');
     setParams(next);
   }
 
@@ -146,9 +163,27 @@ export default function Home() {
         features.onboarding && <OnboardingEntry signedIn={Boolean(user)} />
       )}
 
+      <div className="row-between results-bar">
+        <span />
+        <div className="view-toggle" role="group" aria-label="Show results as">
+          <button type="button" aria-pressed={!mapView} onClick={() => setView('list')}>List</button>
+          <button type="button" aria-pressed={mapView} onClick={() => setView('map')}>Map</button>
+        </div>
+      </div>
+
       <ErrorText error={error} />
-      {!data && !error && <Loading />}
-      {data && (
+      {mapView && !mapData && !error && <Loading />}
+      {mapView && mapData && (
+        <>
+          <p className="result-count">
+            {mapData.points.length} of {mapData.total} matching {mapData.total === 1 ? 'property has' : 'properties have'} a map pin.
+            Areas are approximate (about 1 km).
+          </p>
+          <ResultsMap points={mapData.points} />
+        </>
+      )}
+      {!mapView && !data && !error && <Loading />}
+      {!mapView && data && (
         <>
           <p className="result-count">{data.total} {data.total === 1 ? 'property' : 'properties'} available</p>
           {data.listings.length === 0 ? (
