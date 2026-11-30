@@ -99,7 +99,10 @@ export default function AdminUsers() {
                     {suspended ? <span className="status status-rejected">Suspended</span> : <span className="status status-active">Active</span>}
                     {suspended && <div className="fine">{u.suspended_reason}<br />since {formatDate(u.suspended_at)}</div>}
                   </td>
-                  <td><Status value={u.identity_status} /></td>
+                  <td>
+                    <Status value={u.identity_status} />
+                    {Number(u.two_factor) === 1 && <div className="fine" title="Uses two-step sign-in">🔐 2-step on</div>}
+                  </td>
                   <td>
                     {paid ? <><strong>{u.plan}</strong><div className="fine">until {formatDate(u.plan_expires_at)}</div></> : 'free'}
                   </td>
@@ -126,6 +129,12 @@ export default function AdminUsers() {
                       <button className="btn btn-sm" title="Sign this person out on every device"
                         onClick={() => window.confirm(`Sign ${u.name} out on every device?`) && act(`/admin/users/${u.id}/revoke-sessions`)}>
                         Sign out
+                      </button>
+                    )}
+                    {!isMe && Number(u.two_factor) === 1 && (
+                      <button className="btn btn-sm" title="For someone who lost their phone and backup codes. Check who is asking first."
+                        onClick={() => window.confirm(`Turn off two-step sign-in for ${u.name}? Only do this after confirming it is really them. They will be signed out everywhere and emailed.`) && act(`/admin/users/${u.id}/reset-2fa`)}>
+                        Reset 2-step
                       </button>
                     )}
                   </td>

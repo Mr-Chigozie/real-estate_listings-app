@@ -32,6 +32,9 @@ const ADDED_COLUMNS = [
   ['listings', 'lat', 'DECIMAL(9,6) NULL AFTER address'],
   ['listings', 'lng', 'DECIMAL(9,6) NULL AFTER lat'],
   ['listing_images', 'hash', 'CHAR(64) NULL AFTER position'],
+  ['users', 'totp_secret', 'VARCHAR(255) NULL AFTER sessions_revoked_at'],
+  ['users', 'totp_enabled_at', 'DATETIME NULL AFTER totp_secret'],
+  ['users', 'totp_last_step', 'BIGINT NULL AFTER totp_enabled_at'],
   ['listings', 'furnishing', "ENUM('unfurnished','semi_furnished','furnished') NULL AFTER bathrooms"],
 ];
 

@@ -12,7 +12,7 @@ router.get('/public', (_req, res) => {
 export default router;
 
 // Paths that keep working in maintenance mode, so people can still sign in and admins can switch it off.
-const MAINTENANCE_ALLOWED = ['/auth/login', '/auth/forgot-password', '/auth/reset-password', '/payments/webhook'];
+const MAINTENANCE_ALLOWED = ['/auth/login', '/auth/2fa/verify', '/auth/forgot-password', '/auth/reset-password', '/payments/webhook'];
 
 // Maintenance = read-only: everyone can browse, only admins can change anything.
 export async function maintenanceGuard(req, res, next) {

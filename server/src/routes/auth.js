@@ -3,7 +3,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { query } from '../db.js';
-import { requireAuth, signToken, suspendedMessage } from '../middleware/auth.js';
+import { requireAuth, signToken, signTwoFactorTicket, suspendedMessage } from '../middleware/auth.js';
 import { privateUpload } from '../upload.js';
 import { effectivePlan } from '../services/listings.js';
 import { background } from '../services/background.js';
@@ -17,12 +17,13 @@ const router = Router();
 const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
 
 const USER_FIELDS = `id, name, email, phone, whatsapp, role, business_name, bio, identity_status,
-  identity_note, plan, plan_expires_at, created_at`;
+  identity_note, plan, plan_expires_at, created_at, (totp_enabled_at IS NOT NULL) AS two_factor`;
 
-async function loadUser(id) {
+export async function loadUser(id) {
   const [user] = await query(`SELECT ${USER_FIELDS} FROM users WHERE id = ?`, [id]);
   if (!user) throw new HttpError(404, 'User not found');
   user.plan = await effectivePlan(id);
+  user.two_factor = Boolean(Number(user.two_factor));
   return user;
 }
 
@@ -60,12 +61,17 @@ const loginSchema = z.object({
 
 router.post('/login', async (req, res) => {
   const { email, password } = loginSchema.parse(req.body);
-  const [row] = await query('SELECT id, password_hash, status, suspended_reason FROM users WHERE email = ?', [email]);
+  const [row] = await query(
+    'SELECT id, password_hash, status, suspended_reason, totp_enabled_at FROM users WHERE email = ?',
+    [email],
+  );
   if (!row || !(await bcrypt.compare(password, row.password_hash))) {
     throw new HttpError(401, 'Incorrect email or password');
   }
   // Only revealed after a correct password, so it can't be used to probe accounts.
   if (row.status === 'suspended') throw new HttpError(403, suspendedMessage(row.suspended_reason || 'No reason given'));
+  // Two-step sign-in: no session yet, just a 5-minute ticket for POST /auth/2fa/verify.
+  if (row.totp_enabled_at) return res.json({ twoFactorRequired: true, ticket: signTwoFactorTicket(row.id) });
   const user = await loadUser(row.id);
   res.json({ token: signToken(user), user });
 });

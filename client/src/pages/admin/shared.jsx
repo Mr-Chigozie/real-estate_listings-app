@@ -1,13 +1,21 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { Link, NavLink, Outlet } from 'react-router-dom';
+import { useAuth } from '../../auth.jsx';
 import { api } from '../../api.js';
 import { useRefreshSettings } from '../../settings.jsx';
 import { ErrorText } from '../../components/ui.jsx';
 import './admin.css';
 
 export function AdminLayout() {
+  const { user } = useAuth();
   return (
     <div className="admin">
+      {!user.two_factor && (
+        <div className="notice">
+          🔐 Your admin account doesn’t use two-step sign-in yet. Admin accounts can see ID documents and block users,
+          so please <Link to="/account">turn it on</Link>.
+        </div>
+      )}
       <nav className="admin-nav" aria-label="Admin sections">
         <NavLink to="/admin" end>🛡️ Moderation</NavLink>
         <NavLink to="/admin/users">👥 Users</NavLink>

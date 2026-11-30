@@ -23,11 +23,13 @@ export function AuthProvider({ children }) {
     refresh().finally(() => setLoading(false));
   }, [refresh]);
 
+  // Returns the user, or { twoFactorTicket } when the account needs an authenticator code next.
   const signIn = useCallback(async (path, body) => {
-    const { token, user } = await api(path, { method: 'POST', body });
-    setToken(token);
-    setUser(user);
-    return user;
+    const res = await api(path, { method: 'POST', body });
+    if (res.twoFactorRequired) return { twoFactorTicket: res.ticket };
+    setToken(res.token);
+    setUser(res.user);
+    return res.user;
   }, []);
 
   const value = {
@@ -36,6 +38,7 @@ export function AuthProvider({ children }) {
     refresh,
     setUser,
     login: (email, password) => signIn('/auth/login', { email, password }),
+    verifyTwoFactor: (ticket, code) => signIn('/auth/2fa/verify', { ticket, code }),
     register: (data) => signIn('/auth/register', data),
     logout: () => {
       setToken(null);

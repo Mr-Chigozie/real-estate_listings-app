@@ -11,7 +11,9 @@ function safeNext(params) {
 }
 
 export function Login() {
-  const { login } = useAuth();
+  const { login, verifyTwoFactor } = useAuth();
+  // Set after a correct password when the account uses two-step sign-in.
+  const [ticket, setTicket] = useState(null);
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [error, setError] = useState('');
@@ -23,12 +25,54 @@ export function Login() {
     setError('');
     const f = new FormData(e.currentTarget);
     try {
-      await login(f.get('email'), f.get('password'));
+      const result = await login(f.get('email'), f.get('password'));
+      if (result.twoFactorTicket) {
+        setTicket(result.twoFactorTicket);
+        setBusy(false);
+        return;
+      }
       navigate(safeNext(params) || '/dashboard');
     } catch (err) {
       setError(err.message);
       setBusy(false);
     }
+  }
+
+  async function submitCode(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await verifyTwoFactor(ticket, new FormData(e.currentTarget).get('code'));
+      navigate(safeNext(params) || '/dashboard');
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+      // An expired ticket means starting again from the password.
+      if (err.status === 401 && /expired/i.test(err.message)) setTicket(null);
+    }
+  }
+
+  if (ticket) {
+    return (
+      <div className="auth-box card pad">
+        <h1>Two-step sign-in</h1>
+        <p>Enter the 6-digit code from your authenticator app.</p>
+        <form className="form" onSubmit={submitCode}>
+          <label>Code
+            <input name="code" required autoFocus inputMode="numeric" autoComplete="one-time-code"
+              placeholder="123456" maxLength={20} />
+          </label>
+          <ErrorText error={error} />
+          <button className="btn btn-primary" disabled={busy}>{busy ? 'Checking…' : 'Verify'}</button>
+        </form>
+        <p className="fine">
+          Lost your phone? Enter one of your backup codes instead (like <code>k7f3-9qzm</code>).
+          No backup codes? Contact support to reset two-step sign-in.
+        </p>
+        <p><button type="button" className="link-btn" onClick={() => { setTicket(null); setError(''); }}>← Use a different account</button></p>
+      </div>
+    );
   }
 
   return (

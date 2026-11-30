@@ -8,12 +8,31 @@ export function signToken(user) {
   return jwt.sign({ id: user.id, role: user.role, iatMs: Date.now() }, config.jwtSecret, { expiresIn: '7d' });
 }
 
+// Two-step sign-in: after a correct password the client gets a short-lived ticket, which is
+// exchanged for a real session only with a valid authenticator or backup code. The ticket is
+// signed with a different key and carries a purpose, so it can never pass as a session token.
+const ticketSecret = () => `${config.jwtSecret}:two-factor-ticket`;
+
+export function signTwoFactorTicket(userId) {
+  return jwt.sign({ id: userId, purpose: '2fa', iatMs: Date.now() }, ticketSecret(), { expiresIn: '5m' });
+}
+
+export function verifyTwoFactorTicket(ticket) {
+  try {
+    const payload = jwt.verify(String(ticket || ''), ticketSecret());
+    return payload.purpose === '2fa' ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function authOptional(req, _res, next) {
   const header = req.headers.authorization;
   let payload = null;
   if (header?.startsWith('Bearer ')) {
     try {
       payload = jwt.verify(header.slice(7), config.jwtSecret);
+      if (payload.purpose) payload = null; // only plain session tokens are accepted here
     } catch {
       // Invalid/expired token: treat as anonymous
     }

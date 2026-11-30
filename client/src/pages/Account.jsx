@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { ErrorText, Status } from '../components/ui.jsx';
+import { ErrorText, Loading, Status } from '../components/ui.jsx';
 import { formatDate } from '../format.js';
 
 export default function Account() {
@@ -108,6 +108,176 @@ export default function Account() {
           <Link className="btn" to="/pricing">See plans</Link>
         </section>
       )}
+
+      <TwoFactorSection />
     </div>
+  );
+}
+
+// Two-step sign-in with an authenticator app: set up, show backup codes once, turn off.
+function TwoFactorSection() {
+  const { user, setUser } = useAuth();
+  const [status, setStatus] = useState(null);
+  const [setup, setSetup] = useState(null); // { qr, secret } while setting up
+  const [codes, setCodes] = useState(null); // backup codes, shown once
+  const [mode, setMode] = useState(null); // 'disable' | 'regenerate'
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const loadStatus = () => api('/auth/2fa/status').then(setStatus).catch((e) => setError(e.message));
+  useEffect(() => { loadStatus(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function run(fn) {
+    setBusy(true);
+    setError('');
+    try {
+      await fn();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const start = () => run(async () => {
+    setCodes(null);
+    setSetup(await api('/auth/2fa/setup', { method: 'POST' }));
+  });
+
+  const enable = (e) => {
+    e.preventDefault();
+    const code = new FormData(e.currentTarget).get('code');
+    return run(async () => {
+      const res = await api('/auth/2fa/enable', { method: 'POST', body: { code } });
+      setSetup(null);
+      setCodes(res.recoveryCodes);
+      setUser(res.user);
+      await loadStatus();
+    });
+  };
+
+  const disable = (e) => {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    return run(async () => {
+      const res = await api('/auth/2fa/disable', { method: 'POST', body: { password: f.get('password'), code: f.get('code') } });
+      setMode(null);
+      setCodes(null);
+      setUser(res.user);
+      await loadStatus();
+    });
+  };
+
+  const regenerate = (e) => {
+    e.preventDefault();
+    const code = new FormData(e.currentTarget).get('code');
+    return run(async () => {
+      const res = await api('/auth/2fa/recovery-codes', { method: 'POST', body: { code } });
+      setMode(null);
+      setCodes(res.recoveryCodes);
+      await loadStatus();
+    });
+  };
+
+  function downloadCodes() {
+    const text = `${'9jaListings'} backup codes for ${user.email}\nEach code works once.\n\n${codes.join('\n')}\n`;
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '9jalistings-backup-codes.txt';
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  if (!status) return <section className="card pad"><h2>Two-step sign-in</h2>{error ? <ErrorText error={error} /> : <Loading />}</section>;
+
+  return (
+    <section className="card pad">
+      <h2>Two-step sign-in {status.enabled && <span className="badge badge-ok">On</span>}</h2>
+      {!status.enabled && !setup && (
+        <>
+          <p>
+            Protect your account with a code from an authenticator app (Google Authenticator, Microsoft Authenticator,
+            Authy, 1Password…) as well as your password. Someone who learns your password still can’t sign in.
+          </p>
+          {user.role === 'admin' && <div className="notice">Strongly recommended for admin accounts.</div>}
+          <ErrorText error={error} />
+          <button className="btn btn-primary" onClick={start} disabled={busy}>Turn on two-step sign-in</button>
+        </>
+      )}
+
+      {setup && (
+        <div className="twofa-setup">
+          <ol>
+            <li>Open your authenticator app and add an account by scanning this code.</li>
+            <li>Enter the 6-digit code the app shows.</li>
+          </ol>
+          <img src={setup.qr} alt="QR code for your authenticator app" width="220" height="220" />
+          <p className="fine">
+            Can’t scan? Enter this key in the app instead: <code className="secret">{setup.secret.match(/.{1,4}/g).join(' ')}</code>
+          </p>
+          <form className="form" onSubmit={enable}>
+            <label>Code from the app
+              <input name="code" required inputMode="numeric" autoComplete="one-time-code" placeholder="123456" maxLength={6} />
+            </label>
+            <ErrorText error={error} />
+            <div className="actions">
+              <button className="btn btn-primary" disabled={busy}>{busy ? 'Checking…' : 'Turn on'}</button>
+              <button type="button" className="btn" onClick={() => { setSetup(null); setError(''); }}>Cancel</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {codes && (
+        <div className="notice">
+          <strong>Save your backup codes now.</strong> Each one lets you sign in once if you lose your phone.
+          They won’t be shown again.
+          <ul className="backup-codes">{codes.map((c) => <li key={c}><code>{c}</code></li>)}</ul>
+          <div className="actions">
+            <button type="button" className="btn btn-sm" onClick={downloadCodes}>Download as a file</button>
+            <button type="button" className="btn btn-sm" onClick={() => setCodes(null)}>I’ve saved them</button>
+          </div>
+        </div>
+      )}
+
+      {status.enabled && !codes && (
+        <>
+          <p>
+            Signing in asks for a code from your authenticator app. On since {formatDate(status.enabledAt)}.{' '}
+            {status.recoveryCodesLeft} backup {status.recoveryCodesLeft === 1 ? 'code' : 'codes'} left.
+          </p>
+          {status.recoveryCodesLeft <= 3 && <div className="notice">You’re running low on backup codes. Make new ones below.</div>}
+          {!mode && (
+            <div className="actions">
+              <button className="btn" onClick={() => { setMode('regenerate'); setError(''); }}>New backup codes</button>
+              <button className="btn btn-danger" onClick={() => { setMode('disable'); setError(''); }}>Turn off</button>
+            </div>
+          )}
+          {mode === 'regenerate' && (
+            <form className="form" onSubmit={regenerate}>
+              <p className="fine">Your old backup codes will stop working.</p>
+              <label>Code from your app<input name="code" required inputMode="numeric" autoComplete="one-time-code" maxLength={20} /></label>
+              <ErrorText error={error} />
+              <div className="actions">
+                <button className="btn btn-primary" disabled={busy}>Make new codes</button>
+                <button type="button" className="btn" onClick={() => setMode(null)}>Cancel</button>
+              </div>
+            </form>
+          )}
+          {mode === 'disable' && (
+            <form className="form" onSubmit={disable}>
+              <label>Password<input type="password" name="password" required autoComplete="current-password" /></label>
+              <label>Code from your app (or a backup code)<input name="code" required autoComplete="one-time-code" maxLength={20} /></label>
+              <ErrorText error={error} />
+              <div className="actions">
+                <button className="btn btn-danger" disabled={busy}>Turn off two-step sign-in</button>
+                <button type="button" className="btn" onClick={() => setMode(null)}>Cancel</button>
+              </div>
+            </form>
+          )}
+        </>
+      )}
+    </section>
   );
 }

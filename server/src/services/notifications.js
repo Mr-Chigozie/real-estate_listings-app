@@ -263,3 +263,25 @@ export async function sendPasswordReset(user, token) {
     ]),
   });
 }
+
+// Security notices for two-step sign-in changes, so an account owner notices if someone else did it.
+const TWO_FACTOR_NOTICES = {
+  enabled: ['Two-step sign-in is now on', 'Two-step sign-in is now turned on for your account. Signing in will ask for a code from your authenticator app.'],
+  disabled: ['Two-step sign-in was turned off', 'Two-step sign-in was turned off for your account. Signing in now needs only your password.'],
+  reset: ['Two-step sign-in was reset by support', 'Our support team reset two-step sign-in on your account, as requested. You can set it up again from your account page.'],
+  recovery_used: ['A backup code was used to sign in', 'Someone signed in to your account with one of your two-step backup codes.'],
+};
+
+export const notifyTwoFactorChange = fireAndForget(async (userId, kind, extra = '') => {
+  const user = await getUser(userId);
+  const [subject, text] = TWO_FACTOR_NOTICES[kind];
+  await sendMail({
+    to: user.email,
+    subject,
+    text: compose(user.name, [
+      text, extra, '',
+      "If this wasn't you, reset your password straight away and contact support.",
+      `Account settings: ${link('/account')}`,
+    ].filter((l) => l !== undefined)),
+  });
+});

@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS users (
   suspended_at DATETIME NULL,
   -- "Sign out everywhere": tokens issued before this time are rejected.
   sessions_revoked_at DATETIME(3) NULL,
+  -- Two-step sign-in (authenticator app). Secret is AES-GCM encrypted; enabled once confirmed.
+  totp_secret VARCHAR(255) NULL,
+  totp_enabled_at DATETIME NULL,
+  totp_last_step BIGINT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -288,4 +292,15 @@ CREATE TABLE IF NOT EXISTS listing_events (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_events_listing (listing_id, id),
   CONSTRAINT fk_event_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE
+);
+
+-- Single-use backup codes for two-step sign-in (SHA-256 hashes only).
+CREATE TABLE IF NOT EXISTS user_recovery_codes (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  code_hash CHAR(64) NOT NULL,
+  used_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_recovery (user_id, code_hash),
+  CONSTRAINT fk_recovery_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );

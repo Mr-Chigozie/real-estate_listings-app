@@ -6,7 +6,7 @@ import { query } from '../db.js';
 import { requireRole } from '../middleware/auth.js';
 import { audit, describeChanges } from '../services/audit.js';
 import { extendPlan } from '../services/listings.js';
-import { notifyAccountSuspended } from '../services/notifications.js';
+import { notifyAccountSuspended, notifyTwoFactorChange } from '../services/notifications.js';
 import { paymentsLive } from '../services/paystack.js';
 import { DEFAULT_SETTINGS, SECTIONS, getSettings, saveSection } from '../services/settings.js';
 import { HttpError, parseId } from '../utils.js';
@@ -65,7 +65,7 @@ router.get('/users', async (req, res) => {
 
   const users = await query(
     `SELECT u.id, u.name, u.email, u.phone, u.role, u.business_name, u.identity_status, u.plan, u.plan_expires_at,
-       u.status, u.suspended_reason, u.suspended_at, u.created_at,
+       u.status, u.suspended_reason, u.suspended_at, u.created_at, (u.totp_enabled_at IS NOT NULL) AS two_factor,
        (SELECT COUNT(*) FROM listings l WHERE l.owner_id = u.id AND l.status IN ('active','stale','pending_identity','under_review')) AS live_listings,
        (SELECT COUNT(*) FROM reports r WHERE r.agent_id = u.id AND r.status = 'upheld') AS upheld_reports,
        (SELECT COUNT(*) FROM reports r WHERE r.agent_id = u.id AND r.status = 'open') AS open_reports
@@ -120,6 +120,22 @@ router.post('/users/:id/unsuspend', async (req, res) => {
   const user = await loadTarget(id);
   await query(`UPDATE users SET status = 'active', suspended_reason = NULL, suspended_at = NULL WHERE id = ?`, [id]);
   await audit(req.user.id, 'user.unsuspend', label(user));
+  res.json({ ok: true });
+});
+
+// Lost phone and no backup codes: support turns two-step sign-in off after checking who is asking.
+// Also signs the account out everywhere, and the owner is emailed.
+router.post('/users/:id/reset-2fa', async (req, res) => {
+  const id = parseId(req.params.id);
+  const user = await loadTarget(id);
+  const result = await query(
+    'UPDATE users SET totp_secret = NULL, totp_enabled_at = NULL, totp_last_step = NULL, sessions_revoked_at = NOW(3) WHERE id = ? AND totp_enabled_at IS NOT NULL',
+    [id],
+  );
+  if (!result.affectedRows) throw new HttpError(409, 'This account does not use two-step sign-in');
+  await query('DELETE FROM user_recovery_codes WHERE user_id = ?', [id]);
+  await audit(req.user.id, 'user.reset_2fa', label(user));
+  notifyTwoFactorChange(id, 'reset');
   res.json({ ok: true });
 });
 

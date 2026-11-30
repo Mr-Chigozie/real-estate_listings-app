@@ -298,3 +298,12 @@ select.btn { width: auto; }
 .dup-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 640px) { .dup-pair { grid-template-columns: 1fr; } }
 .results-bar { justify-content: flex-end; margin: 4px 0 8px; }
+.link-btn { background: none; border: 0; padding: 0; color: var(--green); cursor: pointer; font: inherit; text-decoration: underline; }
+
+/* Two-step sign-in */
+.twofa-setup img { display: block; margin: 8px 0; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.twofa-setup ol { padding-left: 20px; }
+code.secret { font-size: 0.95rem; letter-spacing: 0.05em; word-break: break-all; }
+.backup-codes { display: grid; grid-template-columns: repeat(2, minmax(0, 160px)); gap: 6px 16px; list-style: none; padding: 0; margin: 10px 0; }
+.backup-codes code { font-size: 1rem; }
+.badge-ok { background: var(--green-soft); color: var(--green-dark); border-color: #bfe3cf; vertical-align: middle; }

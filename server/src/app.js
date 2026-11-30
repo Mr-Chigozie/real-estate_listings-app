@@ -1,4 +1,5 @@
 import express from 'express';
+import jwt from 'jsonwebtoken';
 import cors from 'cors';
 import multer from 'multer';
 import { ZodError } from 'zod';
@@ -13,6 +14,7 @@ import adminRoutes from './routes/admin.js';
 import adminConsoleRoutes from './routes/adminConsole.js';
 import agentRoutes from './routes/agents.js';
 import authRoutes from './routes/auth.js';
+import twoFactorRoutes from './routes/twoFactor.js';
 import inspectionRoutes from './routes/inspections.js';
 import listingRoutes from './routes/listings.js';
 import messageRoutes from './routes/messages.js';
@@ -26,6 +28,25 @@ import transactionRoutes from './routes/transactions.js';
 const app = express();
 // On Vercel the real client IP arrives via the proxy's X-Forwarded-For header.
 if (process.env.VERCEL) app.set('trust proxy', 1);
+
+app.disable('x-powered-by');
+
+// Security headers for API and upload responses. The website's own pages get theirs
+// (including the Content-Security-Policy) from vercel.json.
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    // API responses are data, never pages: nothing in them may run or be framed.
+    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+  });
+  if (config.isProduction) res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  // Account, admin and payment responses contain personal data: never cache them.
+  if (/^\/api\/(auth|admin|payments|messages|onboarding)/.test(req.path)) res.set('Cache-Control', 'no-store');
+  next();
+});
 
 app.use(cors({ origin: config.clientUrl }));
 // rawBody is kept for Paystack webhook signature checks.
@@ -68,6 +89,15 @@ const limits = [
   ['/api/auth/forgot-password', rateLimit({ name: 'forgot-ip', max: 10, windowSec: 3600 })],
   ['/api/auth/forgot-password', rateLimit({ name: 'forgot-email', max: 3, windowSec: 3600, key: byEmail })],
   ['/api/auth/reset-password', rateLimit({ name: 'reset', max: 10, windowSec: 3600 })],
+  // Second sign-in step: limit guesses per account (from the ticket) and per IP.
+  ['/api/auth/2fa/verify', rateLimit({ name: '2fa-ip', max: 30, windowSec: 900 })],
+  ['/api/auth/2fa/verify', rateLimit({
+    name: '2fa-user', max: 8, windowSec: 900, key: (req) => jwt.decode(String(req.body?.ticket || ''))?.id,
+    message: 'Too many incorrect codes. Wait 15 minutes, or use a backup code.',
+  })],
+  ['/api/auth/2fa/enable', rateLimit({ name: '2fa-enable', max: 10, windowSec: 900 })],
+  ['/api/auth/2fa/disable', rateLimit({ name: '2fa-disable', max: 10, windowSec: 900 })],
+  ['/api/auth/2fa/recovery-codes', rateLimit({ name: '2fa-codes', max: 10, windowSec: 900 })],
   ['/api/messages', rateLimit({ name: 'messages', max: 30, windowSec: 600, message: 'You are sending messages too quickly. Please slow down.' })],
   ['/api/reports', rateLimit({ name: 'reports', max: 10, windowSec: 3600 })],
   ['/api/inspections', rateLimit({ name: 'inspections', max: 20, windowSec: 3600 })],
@@ -77,6 +107,7 @@ for (const [path, limiter] of limits) app.post(path, limiter);
 
 app.use('/api', maintenanceGuard);
 app.use('/api/settings', settingsRoutes);
+app.use('/api/auth/2fa', twoFactorRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/listings', listingRoutes);
 app.use('/api/inspections', inspectionRoutes);
