@@ -12,6 +12,7 @@ import { HttpError, moveInCost, parseId, parseJsonArray } from '../utils.js';
 
 const router = Router();
 
+const FURNISHING = z.enum(['unfurnished', 'semi_furnished', 'furnished']);
 const naira = z.coerce.number().int().min(0).max(100_000_000_000);
 
 const listingSchema = z
@@ -22,6 +23,7 @@ const listingSchema = z
     propertyType: z.enum(['flat', 'duplex', 'bungalow', 'terrace', 'self_contain', 'room', 'land', 'commercial']),
     bedrooms: z.coerce.number().int().min(0).max(50),
     bathrooms: z.coerce.number().int().min(0).max(50),
+    furnishing: z.preprocess((v) => (v === '' ? null : v), FURNISHING.nullable().default(null)),
     state: z.string().trim().min(2).max(60),
     city: z.string().trim().min(2).max(80),
     area: z.string().trim().min(2).max(120),
@@ -53,6 +55,7 @@ function toColumns(d) {
     property_type: d.propertyType,
     bedrooms: d.bedrooms,
     bathrooms: d.bathrooms,
+    furnishing: d.furnishing,
     state: d.state,
     city: d.city,
     area: d.area,
@@ -77,9 +80,12 @@ async function loadOwned(id, user) {
 // ---------- Search ----------
 const searchSchema = z.object({
   type: z.enum(['rent', 'sale', 'shortlet']).optional(),
-  // These three accept comma-separated lists.
+  // These accept comma-separated lists.
   propertyType: z.string().max(200).optional(),
   state: z.string().trim().max(300).optional(),
+  lga: z.string().trim().max(300).optional(),
+  furnishing: FURNISHING.optional(),
+  period: z.enum(['year', 'month']).optional(),
   q: z.string().trim().max(300).optional(),
   minPrice: z.coerce.number().int().min(0).optional(),
   maxPrice: z.coerce.number().int().min(0).optional(),
@@ -107,6 +113,9 @@ router.get('/', async (req, res) => {
     type: f.type,
     propertyTypes: csv(f.propertyType),
     states: csv(f.state),
+    lgas: csv(f.lga),
+    furnishing: f.furnishing,
+    period: f.period,
     areas: csv(f.q),
     minPrice: f.minPrice,
     maxPrice: f.maxPrice,
@@ -121,6 +130,53 @@ router.get('/', async (req, res) => {
   );
   const [{ total }] = await query(`SELECT COUNT(*) AS total FROM listings l WHERE ${whereSql}`, params);
   res.json({ listings: rows.map(toCard), total: Number(total), page: f.page, pageSize: f.pageSize });
+});
+
+// LGAs / cities that currently have live listings, for the search filter.
+// Built from real listings rather than a fixed list, so every option returns results.
+const locationsSchema = z.object({ state: z.string().trim().max(300).optional() });
+
+router.get('/locations', async (req, res) => {
+  const { state } = locationsSchema.parse(req.query);
+  const states = csv(state);
+  const rows = await query(
+    `SELECT l.city AS name, COUNT(*) AS count FROM listings l
+     WHERE ${publicWhere()} ${states.length ? 'AND l.state IN (?)' : ''}
+     GROUP BY l.city ORDER BY l.city LIMIT 300`,
+    states.length ? [states] : [],
+  );
+  res.json({ lgas: rows.map((r) => ({ name: r.name, count: Number(r.count) })) });
+});
+
+// ---------- Saved listings ----------
+router.get('/saved', requireAuth, async (req, res) => {
+  const rows = await query(
+    `SELECT ${CARD_FIELDS}, (${publicWhere()}) AS available, s.created_at AS saved_at
+     FROM saved_listings s JOIN listings l ON l.id = s.listing_id JOIN users u ON u.id = l.owner_id
+     WHERE s.user_id = ? ORDER BY s.created_at DESC LIMIT 200`,
+    [req.user.id],
+  );
+  res.json({ listings: rows.map((r) => ({ ...toCard(r), available: Boolean(r.available) })) });
+});
+
+router.get('/saved/ids', requireAuth, async (req, res) => {
+  const rows = await query('SELECT listing_id FROM saved_listings WHERE user_id = ?', [req.user.id]);
+  res.json({ ids: rows.map((r) => r.listing_id) });
+});
+
+router.post('/:id/save', requireAuth, async (req, res) => {
+  const id = parseId(req.params.id);
+  const [listing] = await query(`SELECT id FROM listings l WHERE l.id = ? AND ${publicWhere()}`, [id]);
+  if (!listing) throw new HttpError(404, 'Listing not found or no longer available');
+  const [{ count }] = await query('SELECT COUNT(*) AS count FROM saved_listings WHERE user_id = ?', [req.user.id]);
+  if (Number(count) >= 200) throw new HttpError(400, 'You can save up to 200 listings. Remove some to save more.');
+  await query('INSERT IGNORE INTO saved_listings (user_id, listing_id) VALUES (?, ?)', [req.user.id, id]);
+  res.json({ ok: true, saved: true });
+});
+
+router.delete('/:id/save', requireAuth, async (req, res) => {
+  await query('DELETE FROM saved_listings WHERE user_id = ? AND listing_id = ?', [req.user.id, parseId(req.params.id)]);
+  res.json({ ok: true, saved: false });
 });
 
 // ---------- Advertiser's own listings ----------
@@ -157,7 +213,8 @@ router.get('/:id', authOptional, async (req, res) => {
     `SELECT l.*, (l.featured_until IS NOT NULL AND l.featured_until > NOW()) AS featured,
        (${publicWhere()}) AS is_public,
        u.name AS owner_name, u.business_name AS owner_business, u.role AS owner_role,
-       u.identity_status AS owner_identity, u.phone AS owner_phone, u.created_at AS owner_since
+       u.identity_status AS owner_identity, u.phone AS owner_phone, u.whatsapp AS owner_whatsapp,
+       u.created_at AS owner_since
      FROM listings l JOIN users u ON u.id = l.owner_id WHERE l.id = ?`,
     [id],
   );
@@ -189,11 +246,12 @@ router.get('/:id', authOptional, async (req, res) => {
     identity: listing.owner_identity,
     since: listing.owner_since,
     phone: req.user ? listing.owner_phone : null,
+    whatsapp: req.user ? Boolean(listing.owner_whatsapp) : false,
     stats: await agentStats(listing.owner_id),
   };
 
   const {
-    authority_doc_file, owner_phone, owner_name, owner_business, owner_role, owner_identity, owner_since,
+    authority_doc_file, owner_phone, owner_whatsapp, owner_name, owner_business, owner_role, owner_identity, owner_since,
     is_public, ...rest
   } = listing;
 
@@ -211,6 +269,9 @@ router.get('/:id', authOptional, async (req, res) => {
     },
     owner,
     myInspection: myInspection || null,
+    saved: req.user
+      ? Boolean((await query('SELECT 1 FROM saved_listings WHERE user_id = ? AND listing_id = ?', [req.user.id, id])).length)
+      : false,
     isOwner: Boolean(isOwner),
   });
 });

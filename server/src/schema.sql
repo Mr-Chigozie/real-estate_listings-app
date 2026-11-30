@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS users (
   name VARCHAR(120) NOT NULL,
   email VARCHAR(190) NOT NULL UNIQUE,
   phone VARCHAR(20) NOT NULL,
+  -- Whether the phone number can be reached on WhatsApp (shows a WhatsApp button on listings).
+  whatsapp TINYINT(1) NOT NULL DEFAULT 1,
   password_hash VARCHAR(100) NOT NULL,
   role ENUM('seeker','agent','landlord','admin') NOT NULL DEFAULT 'seeker',
   business_name VARCHAR(150) NULL,
@@ -80,6 +82,7 @@ CREATE TABLE IF NOT EXISTS listings (
   property_type ENUM('flat','duplex','bungalow','terrace','self_contain','room','land','commercial') NOT NULL,
   bedrooms TINYINT UNSIGNED NOT NULL DEFAULT 0,
   bathrooms TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  furnishing ENUM('unfurnished','semi_furnished','furnished') NULL,
   state VARCHAR(60) NOT NULL,
   city VARCHAR(80) NOT NULL,
   area VARCHAR(120) NOT NULL,
@@ -239,4 +242,15 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   window_start INT UNSIGNED NOT NULL,
   hits INT UNSIGNED NOT NULL DEFAULT 1,
   KEY idx_rate_window (window_start)
+);
+
+-- Listings a user has saved ("favourites").
+CREATE TABLE IF NOT EXISTS saved_listings (
+  user_id INT UNSIGNED NOT NULL,
+  listing_id INT UNSIGNED NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, listing_id),
+  INDEX idx_saved_listing (listing_id),
+  CONSTRAINT fk_saved_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_saved_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE
 );

@@ -17,7 +17,10 @@ export default function Account() {
     setError('');
     setSaved(false);
     try {
-      const { user } = await api('/auth/me', { method: 'PATCH', body: Object.fromEntries(new FormData(e.currentTarget)) });
+      const form = new FormData(e.currentTarget);
+      const body = Object.fromEntries(form);
+      if (isAdvertiser) body.whatsapp = form.has('whatsapp');
+      const { user } = await api('/auth/me', { method: 'PATCH', body });
       setUser(user);
       setSaved(true);
     } catch (err) {
@@ -79,6 +82,10 @@ export default function Account() {
           <label>Phone<input name="phone" defaultValue={user.phone} required /></label>
           {isAdvertiser && (
             <>
+              <label className="check">
+                <input type="checkbox" name="whatsapp" defaultChecked={Boolean(user.whatsapp)} />
+                This number is on WhatsApp (show a "Chat on WhatsApp" button on my listings)
+              </label>
               <label>Business name<input name="businessName" defaultValue={user.business_name || ''} /></label>
               <label>About you<textarea name="bio" rows={4} defaultValue={user.bio || ''}
                 placeholder="Areas you cover, years of experience, how you work with clients" /></label>

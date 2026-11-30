@@ -6,9 +6,9 @@ import { ListingCard } from '../components/ListingCard.jsx';
 import { OnboardingEntry } from '../onboarding/OnboardingEntry.jsx';
 import { useSettings } from '../settings.jsx';
 import { Empty, ErrorText, Loading } from '../components/ui.jsx';
-import { NIGERIAN_STATES, PROPERTY_TYPES } from '../format.js';
+import { FURNISHING, NIGERIAN_STATES, PROPERTY_TYPES, RENT_PERIODS } from '../format.js';
 
-const FILTER_KEYS = ['type', 'state', 'q', 'propertyType', 'minPrice', 'maxPrice', 'beds', 'verifiedOnly', 'direct', 'sort'];
+const FILTER_KEYS = ['type', 'state', 'q', 'lga', 'propertyType', 'furnishing', 'period', 'minPrice', 'maxPrice', 'beds', 'verifiedOnly', 'direct', 'sort'];
 
 export default function Home() {
   const [params, setParams] = useSearchParams();
@@ -19,6 +19,21 @@ export default function Home() {
   const personalised = ['state', 'q', 'propertyType'].some((k) => params.get(k)?.includes(','));
   const [error, setError] = useState('');
   const page = Number(params.get('page') || 1);
+  // LGA options follow the state picked in the form, before Search is pressed.
+  const [stateSel, setStateSel] = useState(params.get('state') || '');
+  const [listingType, setListingType] = useState(params.get('type') || '');
+  const [lgas, setLgas] = useState([]);
+
+  useEffect(() => {
+    setStateSel(params.get('state') || '');
+    setListingType(params.get('type') || '');
+  }, [params]);
+
+  useEffect(() => {
+    api(`/listings/locations${stateSel ? `?state=${encodeURIComponent(stateSel)}` : ''}`)
+      .then((d) => setLgas(d.lgas))
+      .catch(() => setLgas([]));
+  }, [stateSel]);
 
   useEffect(() => {
     setError('');
@@ -54,13 +69,13 @@ export default function Home() {
           Advertisers are ID-checked, listings are re-confirmed every {rules.freshnessDays} days, and every fee is shown before you inspect.
         </p>
         <form className="search" onSubmit={onSearch} key={params.toString()}>
-          <select name="type" defaultValue={params.get('type') || ''} aria-label="Listing type">
+          <select name="type" defaultValue={params.get('type') || ''} aria-label="Listing type" onChange={(e) => setListingType(e.target.value)}>
             <option value="">Rent or buy</option>
             <option value="rent">Rent</option>
             <option value="sale">Buy</option>
             <option value="shortlet">Shortlet</option>
           </select>
-          <select name="state" defaultValue={params.get('state') || ''} aria-label="State">
+          <select name="state" defaultValue={params.get('state') || ''} aria-label="State" onChange={(e) => setStateSel(e.target.value)}>
             <option value="">All states</option>
             {NIGERIAN_STATES.map((s) => <option key={s}>{s}</option>)}
           </select>
@@ -70,6 +85,13 @@ export default function Home() {
           <details className="more-filters" open={FILTER_KEYS.slice(3).some((k) => params.get(k))}>
             <summary>More filters</summary>
             <div className="filter-grid">
+              <select name="lga" key={stateSel} defaultValue={stateSel === (params.get('state') || '') ? params.get('lga') || '' : ''} aria-label="LGA or city">
+                <option value="">{stateSel ? `Any LGA / city in ${stateSel}` : 'Any LGA / city'}</option>
+                {params.get('lga') && !lgas.some((o) => o.name === params.get('lga')) && stateSel === (params.get('state') || '') && (
+                  <option value={params.get('lga')}>{params.get('lga')}</option>
+                )}
+                {lgas.map((o) => <option key={o.name} value={o.name}>{o.name} ({o.count})</option>)}
+              </select>
               <select name="propertyType" defaultValue={params.get('propertyType') || ''} aria-label="Property type">
                 <option value="">Any property type</option>
                 {Object.entries(PROPERTY_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -80,6 +102,16 @@ export default function Home() {
                 <option value="">Any bedrooms</option>
                 {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}+ bedrooms</option>)}
               </select>
+              <select name="furnishing" defaultValue={params.get('furnishing') || ''} aria-label="Furnishing">
+                <option value="">Any furnishing</option>
+                {Object.entries(FURNISHING).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+              {(listingType === '' || listingType === 'rent') && (
+                <select name="period" defaultValue={params.get('period') || ''} aria-label="Rent period">
+                  <option value="">Yearly or monthly rent</option>
+                  {Object.entries(RENT_PERIODS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              )}
               <select name="sort" defaultValue={params.get('sort') || 'fresh'} aria-label="Sort">
                 <option value="fresh">Most recently confirmed</option>
                 <option value="newest">Newest</option>

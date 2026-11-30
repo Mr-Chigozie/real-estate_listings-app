@@ -28,6 +28,8 @@ const ADDED_COLUMNS = [
   ['users', 'suspended_reason', 'VARCHAR(255) NULL AFTER status'],
   ['users', 'suspended_at', 'DATETIME NULL AFTER suspended_reason'],
   ['users', 'sessions_revoked_at', 'DATETIME NULL AFTER suspended_at'],
+  ['users', 'whatsapp', 'TINYINT(1) NOT NULL DEFAULT 1 AFTER phone'],
+  ['listings', 'furnishing', "ENUM('unfurnished','semi_furnished','furnished') NULL AFTER bathrooms"],
 ];
 
 for (const [table, column, definition] of ADDED_COLUMNS) {

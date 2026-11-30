@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
-import { LISTING_TYPES, PERIOD_SUFFIX, PROPERTY_TYPES, naira } from '../format.js';
+import { FURNISHING, LISTING_TYPES, PERIOD_SUFFIX, PROPERTY_TYPES, naira } from '../format.js';
+import { SaveButton } from '../saved.jsx';
 import { TrustBadges } from './TrustBadges.jsx';
 
 export function Cover({ src, alt }) {
@@ -11,10 +12,11 @@ export function Cover({ src, alt }) {
   );
 }
 
-export function ListingCard({ listing, footer }) {
+export function ListingCard({ listing, footer, saveable = true }) {
   const l = listing;
   return (
     <article className="card listing-card">
+      {saveable && <SaveButton listingId={l.id} className="save-on-card" />}
       <Link to={`/listings/${l.id}`} className="listing-link">
         <div className="cover-wrap">
           <Cover src={l.cover} alt={l.title} />
@@ -37,6 +39,7 @@ export function ListingCard({ listing, footer }) {
             {PROPERTY_TYPES[l.property_type]}
             {l.bedrooms > 0 && ` · ${l.bedrooms} bed`}
             {l.bathrooms > 0 && ` · ${l.bathrooms} bath`}
+            {l.furnishing && ` · ${FURNISHING[l.furnishing]}`}
           </div>
           <TrustBadges identity={l.owner_identity} authority={l.authority_status} confirmedAt={l.last_confirmed_at} direct={l.direct} compact />
         </div>

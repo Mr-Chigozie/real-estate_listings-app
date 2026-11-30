@@ -6,14 +6,15 @@ import { ListingCard } from '../components/ListingCard.jsx';
 import { Empty, ErrorText, Loading, Modal, Status } from '../components/ui.jsx';
 import { REPORT_REASONS, daysSince, formatDate, naira } from '../format.js';
 import { useSettings } from '../settings.jsx';
+import { useSaved } from '../saved.jsx';
 import { startPayment } from './Pricing.jsx';
 
 export default function Dashboard() {
   const { user, isAdvertiser } = useAuth();
   const [params, setParams] = useSearchParams();
   const tabs = isAdvertiser
-    ? [['listings', 'My listings'], ['inspections', 'Inspections'], ['deals', 'Deals'], ['billing', 'Billing'], ['reports', 'My reports']]
-    : [['inspections', 'Inspections'], ['deals', 'Deals'], ['reports', 'My reports']];
+    ? [['listings', 'My listings'], ['inspections', 'Inspections'], ['deals', 'Deals'], ['billing', 'Billing'], ['saved', 'Saved'], ['reports', 'My reports']]
+    : [['saved', 'Saved'], ['inspections', 'Inspections'], ['deals', 'Deals'], ['reports', 'My reports']];
   const tab = tabs.some(([k]) => k === params.get('tab')) ? params.get('tab') : tabs[0][0];
 
   return (
@@ -39,6 +40,7 @@ export default function Dashboard() {
       {tab === 'deals' && <Deals />}
       {tab === 'billing' && <Billing />}
       {tab === 'reports' && <MyReports />}
+      {tab === 'saved' && <SavedListings />}
     </>
   );
 }
@@ -80,7 +82,7 @@ function MyListings() {
           {data.listings.map((l) => {
             const due = rules.freshnessDays - daysSince(l.last_confirmed_at);
             return (
-              <ListingCard key={l.id} listing={l} footer={
+              <ListingCard key={l.id} listing={l} saveable={false} footer={
                 <div className="stack">
                   <div className="row-between">
                     <Status value={l.status} />
@@ -387,3 +389,32 @@ function MyReports() {
     </table>
   );
 }
+
+function SavedListings() {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const { ids } = useSaved();
+
+  useEffect(() => {
+    api('/listings/saved').then(setData).catch((err) => setError(err.message));
+  }, []);
+
+  if (error) return <ErrorText error={error} />;
+  if (!data) return <Loading />;
+  // Unsaving from a card hides it straight away.
+  const listings = data.listings.filter((l) => ids.has(l.id));
+  if (!listings.length) {
+    return <Empty>No saved listings yet. Tap the ♡ on any listing to keep it here. <Link to="/">Browse listings</Link></Empty>;
+  }
+  return (
+    <div className="grid">
+      {listings.map((l) => (
+        <div key={l.id} className={l.available ? '' : 'unavailable'}>
+          <ListingCard listing={l} footer={!l.available && <span className="fine">No longer available ({STATUS_TEXT[l.status] || 'hidden'})</span>} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const STATUS_TEXT = { let: 'let', sold: 'sold', withdrawn: 'withdrawn', stale: 'awaiting confirmation', under_review: 'under review', removed: 'removed' };

@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { ErrorText, Loading, Status } from '../components/ui.jsx';
-import { AUTHORITY_TYPES, NIGERIAN_STATES, PROPERTY_TYPES, naira } from '../format.js';
+import { AUTHORITY_TYPES, FURNISHING, NIGERIAN_STATES, PROPERTY_TYPES, naira } from '../format.js';
 import { useSettings } from '../settings.jsx';
 
 const PERIODS = {
@@ -13,7 +13,7 @@ const PERIODS = {
 };
 
 const EMPTY = {
-  title: '', description: '', listingType: 'rent', propertyType: 'flat', bedrooms: 1, bathrooms: 1,
+  title: '', description: '', listingType: 'rent', propertyType: 'flat', bedrooms: 1, bathrooms: 1, furnishing: '',
   state: 'Lagos', city: '', area: '', address: '', price: '', pricePeriod: 'year',
   agencyFee: 0, legalFee: 0, cautionDeposit: 0, serviceCharge: 0, otherCharges: [],
 };
@@ -31,7 +31,7 @@ function prefilled(params) {
 function fromListing(l) {
   return {
     title: l.title, description: l.description, listingType: l.listing_type, propertyType: l.property_type,
-    bedrooms: l.bedrooms, bathrooms: l.bathrooms, state: l.state, city: l.city, area: l.area, address: l.address,
+    bedrooms: l.bedrooms, bathrooms: l.bathrooms, furnishing: l.furnishing || '', state: l.state, city: l.city, area: l.area, address: l.address,
     price: l.price, pricePeriod: l.price_period, agencyFee: l.agency_fee, legalFee: l.legal_fee,
     cautionDeposit: l.caution_deposit, serviceCharge: l.service_charge, otherCharges: l.other_charges || [],
   };
@@ -47,6 +47,14 @@ export default function ListingForm() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [authorityReset, setAuthorityReset] = useState(false);
+  const [lgaOptions, setLgaOptions] = useState([]);
+
+  // Suggest LGA/city names already used in the chosen state, so the search filter stays consistent.
+  const formState = form?.state;
+  useEffect(() => {
+    if (!formState) return;
+    api(`/listings/locations?state=${encodeURIComponent(formState)}`).then((d) => setLgaOptions(d.lgas)).catch(() => setLgaOptions([]));
+  }, [formState]);
 
   useEffect(() => {
     if (!id) return;
@@ -78,9 +86,10 @@ export default function ListingForm() {
     e.preventDefault();
     setBusy(true);
     setError('');
+    const payload = form.propertyType === 'land' ? { ...form, furnishing: '' } : form;
     try {
       if (id) {
-        const res = await api(`/listings/${id}`, { method: 'PUT', body: form });
+        const res = await api(`/listings/${id}`, { method: 'PUT', body: payload });
         if (res.authorityReset) {
           // Stay here so the owner can upload proof for the new location.
           const d = await api(`/listings/${id}`);
@@ -92,7 +101,7 @@ export default function ListingForm() {
         }
         navigate(`/listings/${id}`);
       } else {
-        const res = await api('/listings', { method: 'POST', body: form });
+        const res = await api('/listings', { method: 'POST', body: payload });
         navigate(`/listings/${res.id}/edit?created=1`);
       }
     } catch (err) {
@@ -143,6 +152,14 @@ export default function ListingForm() {
         <div className="row">
           <label>Bedrooms<input type="number" min="0" max="50" value={form.bedrooms} onChange={set('bedrooms')} /></label>
           <label>Bathrooms<input type="number" min="0" max="50" value={form.bathrooms} onChange={set('bathrooms')} /></label>
+          {form.propertyType !== 'land' && (
+            <label>Furnishing
+              <select value={form.furnishing} onChange={set('furnishing')}>
+                <option value="">Not specified</option>
+                {Object.entries(FURNISHING).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </label>
+          )}
         </div>
 
         <h2>Location</h2>
@@ -152,7 +169,10 @@ export default function ListingForm() {
               {NIGERIAN_STATES.map((s) => <option key={s}>{s}</option>)}
             </select>
           </label>
-          <label>City / LGA<input value={form.city} onChange={set('city')} required placeholder="e.g. Lekki" /></label>
+          <label>LGA / city<input value={form.city} onChange={set('city')} required placeholder="e.g. Eti-Osa" list="lga-options" />
+            <datalist id="lga-options">{lgaOptions.map((o) => <option key={o.name} value={o.name} />)}</datalist>
+            <span className="fine">Renters filter by this. Pick an existing name if it fits.</span>
+          </label>
         </div>
         <label>Area / neighbourhood<input value={form.area} onChange={set('area')} required placeholder="e.g. Lekki Phase 1" /></label>
         <label>Street address<input value={form.address} onChange={set('address')} required />

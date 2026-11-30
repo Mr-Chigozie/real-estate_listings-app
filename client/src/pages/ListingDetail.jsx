@@ -2,16 +2,19 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
+import { useSettings } from '../settings.jsx';
 import { Cover } from '../components/ListingCard.jsx';
 import { PriceBreakdown } from '../components/PriceBreakdown.jsx';
 import { ReportForm } from '../components/ReportForm.jsx';
 import { TrustBadges } from '../components/TrustBadges.jsx';
 import { ErrorText, Loading, Modal, Status } from '../components/ui.jsx';
-import { LISTING_TYPES, PERIOD_SUFFIX, PROPERTY_TYPES, formatDate, naira, plural } from '../format.js';
+import { FURNISHING, LISTING_TYPES, PERIOD_SUFFIX, PROPERTY_TYPES, formatDate, naira, plural, whatsappLink } from '../format.js';
+import { SaveButton } from '../saved.jsx';
 
 export default function ListingDetail() {
   const { id } = useParams();
   const { user } = useAuth();
+  const { site } = useSettings();
   const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -52,7 +55,10 @@ export default function ListingDetail() {
           <span className="tag-inline">{LISTING_TYPES[l.listing_type]}</span>
           {l.featured && <span className="tag-inline tag-featured">Featured</span>}
           {isOwner && <Status value={l.status} />}
-          <h1>{l.title}</h1>
+          <div className="row-between">
+            <h1>{l.title}</h1>
+            {!isOwner && <SaveButton listingId={l.id} withLabel />}
+          </div>
           <p className="meta">
             {l.address ? `${l.address}, ` : ''}{l.area}, {l.city}, {l.state}
           </p>
@@ -67,6 +73,7 @@ export default function ListingDetail() {
           <div><span>Type</span>{PROPERTY_TYPES[l.property_type]}</div>
           {l.bedrooms > 0 && <div><span>Bedrooms</span>{l.bedrooms}</div>}
           {l.bathrooms > 0 && <div><span>Bathrooms</span>{l.bathrooms}</div>}
+          {l.furnishing && <div><span>Furnishing</span>{FURNISHING[l.furnishing]}</div>}
           <div><span>Listed</span>{formatDate(l.created_at)}</div>
         </div>
 
@@ -116,6 +123,13 @@ export default function ListingDetail() {
             </div>
           ) : (
             <div className="stack">
+              {owner.phone && owner.whatsapp && (
+                <a className="btn btn-whatsapp" target="_blank" rel="noopener noreferrer"
+                  href={whatsappLink(owner.phone, `Hello, I'm interested in your listing "${l.title}" on ${site.name}: ${window.location.href}`)}>
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.7.3-.2.3-.9.9-.9 2.2s1 2.6 1.1 2.7c.1.2 1.9 2.9 4.6 4.1 1.7.7 2.4.8 3.2.7.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3z"/></svg>
+                  Chat on WhatsApp
+                </a>
+              )}
               {owner.phone && <a className="btn" href={`tel:${owner.phone}`}>Call {owner.phone}</a>}
               <button className="btn btn-primary" onClick={() => requireLogin('message')}>Message advertiser</button>
               {myInspection && ['requested', 'confirmed'].includes(myInspection.status) ? (
@@ -125,7 +139,7 @@ export default function ListingDetail() {
               ) : (
                 <button className="btn" onClick={() => requireLogin('inspect')}>Request an inspection</button>
               )}
-              {!user && <p className="fine">Sign in to see the phone number and contact the advertiser.</p>}
+              {!user && <p className="fine">Sign in to see the phone number, chat on WhatsApp and contact the advertiser.</p>}
             </div>
           )}
         </div>

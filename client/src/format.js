@@ -87,3 +87,16 @@ export function confirmedAgo(date) {
 export function formatDate(date) {
   return new Date(date).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' });
 }
+
+export const FURNISHING = { unfurnished: 'Unfurnished', semi_furnished: 'Semi-furnished', furnished: 'Furnished' };
+
+export const RENT_PERIODS = { year: 'Yearly rent', month: 'Monthly rent' };
+
+// WhatsApp "click to chat" link. Nigerian numbers are stored as 080… or +23480…;
+// wa.me needs the international form without "+" (23480…).
+export function whatsappLink(phone, text) {
+  let digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return null;
+  if (digits.startsWith('0')) digits = '234' + digits.slice(1);
+  return `https://wa.me/${digits}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
+}

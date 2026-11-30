@@ -7,7 +7,7 @@ import { moveInCost, parseJsonArray } from '../utils.js';
 export const DIRECT_SQL = `u.role = 'landlord' AND l.agency_fee = 0`;
 
 export const CARD_FIELDS = `
-  l.id, l.title, l.listing_type, l.property_type, l.bedrooms, l.bathrooms,
+  l.id, l.title, l.listing_type, l.property_type, l.bedrooms, l.bathrooms, l.furnishing,
   l.state, l.city, l.area, l.price, l.price_period, l.agency_fee, l.legal_fee,
   l.caution_deposit, l.service_charge, l.other_charges, l.status,
   l.authority_status, l.last_confirmed_at, l.created_at,
@@ -37,6 +37,9 @@ export function buildSearchWhere(f) {
   if (f.type) { where.push('l.listing_type = ?'); params.push(f.type); }
   if (f.propertyTypes?.length) { where.push('l.property_type IN (?)'); params.push(f.propertyTypes); }
   if (f.states?.length) { where.push('l.state IN (?)'); params.push(f.states); }
+  if (f.lgas?.length) { where.push('l.city IN (?)'); params.push(f.lgas); }
+  if (f.furnishing) { where.push('l.furnishing = ?'); params.push(f.furnishing); }
+  if (f.period) { where.push('l.price_period = ?'); params.push(f.period); }
   if (f.areas?.length) {
     where.push(`(${f.areas.map(() => '(l.city LIKE ? OR l.area LIKE ? OR l.title LIKE ?)').join(' OR ')})`);
     for (const area of f.areas) params.push(`%${area}%`, `%${area}%`, `%${area}%`);

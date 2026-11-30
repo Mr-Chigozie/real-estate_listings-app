@@ -115,7 +115,7 @@ select.btn { width: auto; }
 .inline-form { margin-top: 10px; }
 
 /* Listing card */
-.listing-card { overflow: hidden; display: flex; flex-direction: column; }
+.listing-card { overflow: hidden; display: flex; flex-direction: column; position: relative; }
 .listing-link { color: inherit; text-decoration: none; display: block; flex: 1; }
 .cover-wrap { position: relative; }
 .cover { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; background: #e8eeea; }
@@ -260,3 +260,18 @@ select.btn { width: auto; }
 .legal h2:first-of-type { margin-top: 14px; }
 .legal p, .legal li { line-height: 1.6; }
 .legal ul { padding-left: 20px; margin: 6px 0; }
+
+/* Save (heart) button */
+.save-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: #fff;
+  color: var(--muted); border-radius: 999px; padding: 6px; cursor: pointer; line-height: 1; font: inherit; }
+.save-btn:hover { color: var(--red); border-color: var(--red); }
+.save-btn.saved { color: var(--red); }
+.save-btn:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.save-on-card { position: absolute; top: 8px; right: 8px; z-index: 2; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15); }
+.listing-card:has(.save-on-card) .tag-featured { right: 52px; }
+.save-btn span { padding-right: 6px; font-weight: 600; font-size: 0.9rem; }
+
+/* WhatsApp contact button */
+.btn-whatsapp { background: #1f8f4e; border-color: #1f8f4e; color: #fff; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.btn-whatsapp:hover { background: #18733e; border-color: #18733e; color: #fff; }
+.unavailable { opacity: 0.6; }
