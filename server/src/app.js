@@ -1,4 +1,5 @@
 import express from 'express';
+import './validation.js'; // friendly validation messages (zod config)
 import jwt from 'jsonwebtoken';
 import cors from 'cors';
 import multer from 'multer';
