@@ -48,6 +48,7 @@ export const STATUS_LABELS = {
 export const REPORT_REASONS = {
   fake_listing: 'Property does not exist / fake listing',
   already_taken: 'Property is already taken',
+  bait_and_switch: 'Bait: said it was gone, then offered other properties',
   price_mismatch: 'Price or fees differ from the advert',
   upfront_payment_request: 'Asked for payment before inspection',
   impersonation: 'Advertiser is impersonating someone',
@@ -99,4 +100,27 @@ export function whatsappLink(phone, text) {
   if (!digits) return null;
   if (digits.startsWith('0')) digits = '234' + digits.slice(1);
   return `https://wa.me/${digits}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
+}
+
+// Title documents a property can have. "Unverified" until a moderator has seen the document.
+export const TITLE_DOCUMENTS = {
+  c_of_o: 'Certificate of Occupancy (C of O)',
+  governors_consent: "Governor's Consent",
+  deed_of_assignment: 'Registered Deed of Assignment',
+  registered_survey: 'Registered survey plan',
+  gazette: 'Gazette',
+  excision: 'Excision',
+  allocation_letter: 'Allocation letter',
+  receipt_only: 'Purchase / family receipt only',
+  none: 'No registered title yet',
+};
+
+// "Usually replies within 30 minutes" from a median reply time in minutes.
+export function replyTimeLabel(minutes) {
+  if (minutes == null) return null;
+  if (minutes <= 15) return 'Usually replies within 15 minutes';
+  if (minutes <= 60) return 'Usually replies within an hour';
+  if (minutes <= 180) return 'Usually replies within a few hours';
+  if (minutes <= 1440) return 'Usually replies within a day';
+  return 'Slow to reply';
 }

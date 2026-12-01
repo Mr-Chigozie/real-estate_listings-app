@@ -13,12 +13,13 @@ export const CARD_FIELDS = `
   l.authority_status, l.last_confirmed_at, l.created_at,
   (l.featured_until IS NOT NULL AND l.featured_until > NOW()) AS featured,
   u.id AS owner_id, u.name AS owner_name, u.business_name AS owner_business,
-  u.identity_status AS owner_identity,
+  u.identity_status AS owner_identity, u.response_minutes AS owner_response_minutes,
+  l.title_document, (l.title_checked_at IS NOT NULL) AS title_checked,
   (${DIRECT_SQL}) AS direct,
   (SELECT url FROM listing_images i WHERE i.listing_id = l.id ORDER BY i.position, i.id LIMIT 1) AS cover`;
 
 export function toCard(row) {
-  return { ...row, other_charges: parseJsonArray(row.other_charges), featured: Boolean(row.featured), direct: Boolean(row.direct), moveIn: moveInCost(row) };
+  return { ...row, other_charges: parseJsonArray(row.other_charges), featured: Boolean(row.featured), direct: Boolean(row.direct), title_checked: Boolean(Number(row.title_checked)), moveIn: moveInCost(row) };
 }
 
 // Visible to the public: active, confirmed recently enough, and the advertiser isn't blocked.

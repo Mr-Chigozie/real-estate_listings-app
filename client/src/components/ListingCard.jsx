@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { FURNISHING, LISTING_TYPES, PERIOD_SUFFIX, PROPERTY_TYPES, naira } from '../format.js';
+import { FURNISHING, LISTING_TYPES, PERIOD_SUFFIX, PROPERTY_TYPES, TITLE_DOCUMENTS, naira } from '../format.js';
 import { SaveButton } from '../saved.jsx';
 import { TrustBadges } from './TrustBadges.jsx';
 
@@ -41,6 +41,12 @@ export function ListingCard({ listing, footer, saveable = true }) {
             {l.bathrooms > 0 && ` · ${l.bathrooms} bath`}
             {l.furnishing && ` · ${FURNISHING[l.furnishing]}`}
           </div>
+          {l.title_document && (
+            <div className="meta">
+              Title: {TITLE_DOCUMENTS[l.title_document]}
+              {l.title_document !== 'none' && (l.title_checked ? <strong className="ok-text"> · ✓ checked</strong> : ' · unverified')}
+            </div>
+          )}
           <TrustBadges identity={l.owner_identity} authority={l.authority_status} confirmedAt={l.last_confirmed_at} direct={l.direct} compact />
         </div>
       </Link>

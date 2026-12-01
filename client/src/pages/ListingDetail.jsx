@@ -9,7 +9,9 @@ import { PriceBreakdown } from '../components/PriceBreakdown.jsx';
 import { ReportForm } from '../components/ReportForm.jsx';
 import { TrustBadges } from '../components/TrustBadges.jsx';
 import { ErrorText, Loading, Modal, Status } from '../components/ui.jsx';
-import { FURNISHING, LISTING_TYPES, PERIOD_SUFFIX, PROPERTY_TYPES, formatDate, naira, plural, whatsappLink } from '../format.js';
+import {
+  FURNISHING, LISTING_TYPES, PERIOD_SUFFIX, PROPERTY_TYPES, TITLE_DOCUMENTS, formatDate, naira, plural, replyTimeLabel, whatsappLink,
+} from '../format.js';
 import { SaveButton } from '../saved.jsx';
 
 export default function ListingDetail() {
@@ -56,6 +58,15 @@ export default function ListingDetail() {
           <span className="tag-inline">{LISTING_TYPES[l.listing_type]}</span>
           {l.featured && <span className="tag-inline tag-featured">Featured</span>}
           {isOwner && <Status value={l.status} />}
+          {isOwner && l.review_reason === 'price_check' && (
+            <div className="notice">
+              This listing is on hold because its price is far below similar listings nearby. If that’s a typo,
+              <Link to={`/listings/${l.id}/edit`}> correct the price</Link> and it goes live straight away. Otherwise a moderator will review it.
+            </div>
+          )}
+          {isOwner && l.review_reason === 'reports' && (
+            <div className="notice">This listing is hidden while moderators look into reports about it.</div>
+          )}
           <div className="row-between">
             <h1>{l.title}</h1>
             {!isOwner && <SaveButton listingId={l.id} withLabel />}
@@ -75,6 +86,14 @@ export default function ListingDetail() {
           {l.bedrooms > 0 && <div><span>Bedrooms</span>{l.bedrooms}</div>}
           {l.bathrooms > 0 && <div><span>Bathrooms</span>{l.bathrooms}</div>}
           {l.furnishing && <div><span>Furnishing</span>{FURNISHING[l.furnishing]}</div>}
+          {l.title_document && (
+            <div>
+              <span>Title</span>{TITLE_DOCUMENTS[l.title_document]}
+              {l.title_document !== 'none' && (l.title_checked
+                ? <span className="badge badge-ok" title="A moderator has seen this title document">✓ Document checked</span>
+                : <span className="badge badge-muted" title="Declared by the advertiser; not yet seen by a moderator">Unverified</span>)}
+            </div>
+          )}
           <div><span>Listed</span>{formatDate(l.created_at)}</div>
         </div>
 
@@ -121,6 +140,9 @@ export default function ListingDetail() {
                 ? <><strong>{owner.stats.avgRating}★</strong> from {owner.stats.reviewCount} {plural(owner.stats.reviewCount, 'review')}</>
                 : 'No reviews yet'}
             </li>
+            {owner.stats.responseMinutes != null && (
+              <li>⏱ {replyTimeLabel(owner.stats.responseMinutes)}</li>
+            )}
             {owner.stats.upheldComplaints > 0 && (
               <li className="warn"><strong>{owner.stats.upheldComplaints}</strong> {plural(owner.stats.upheldComplaints, 'upheld complaint')}</li>
             )}
@@ -227,7 +249,7 @@ function InspectionForm({ listingId, onDone }) {
     try {
       await api('/inspections', {
         method: 'POST',
-        body: { listingId, preferredDate: f.get('date'), preferredTime: f.get('time'), message: f.get('message') },
+        body: { listingId, preferredDate: f.get('date'), preferredTime: f.get('time'), mode: f.get('mode'), message: f.get('message') },
       });
       onDone();
     } catch (err) {
@@ -238,6 +260,11 @@ function InspectionForm({ listingId, onDone }) {
 
   return (
     <form className="form" onSubmit={submit}>
+      <fieldset className="choice">
+        <legend>How would you like to view it?</legend>
+        <label className="check"><input type="radio" name="mode" value="in_person" defaultChecked /> In person</label>
+        <label className="check"><input type="radio" name="mode" value="video" /> Live video tour (the advertiser video-calls you from the property)</label>
+      </fieldset>
       <label>Preferred date<input type="date" name="date" min={today} required /></label>
       <label>
         Time of day

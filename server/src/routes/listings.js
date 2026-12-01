@@ -11,11 +11,16 @@ import { agentStats } from '../services/reputation.js';
 import { assertNotOwnDuplicate, flagAddressDuplicates, flagPhotoDuplicates } from '../services/duplicates.js';
 import { diffColumns, logListingEvent } from '../services/listingEvents.js';
 import { deleteFile } from '../services/storage.js';
+import { PRICE_CHECK_REASON, findPriceAnomaly } from '../services/priceCheck.js';
 import { HttpError, moveInCost, parseId, parseJsonArray } from '../utils.js';
 
 const router = Router();
 
 const FURNISHING = z.enum(['unfurnished', 'semi_furnished', 'furnished']);
+const TITLE_DOCUMENTS = z.enum([
+  'c_of_o', 'governors_consent', 'deed_of_assignment', 'registered_survey', 'gazette', 'excision',
+  'allocation_letter', 'receipt_only', 'none',
+]);
 const naira = z.coerce.number().int().min(0).max(100_000_000_000);
 
 const listingSchema = z
@@ -44,6 +49,7 @@ const listingSchema = z
       .array(z.object({ label: z.string().trim().min(2).max(60), amount: naira }))
       .max(10)
       .default([]),
+    titleDocument: z.preprocess((v) => (v === '' ? null : v), TITLE_DOCUMENTS.nullable().default(null)),
   })
   .refine(
     (d) =>
@@ -52,7 +58,11 @@ const listingSchema = z
       (d.listingType === 'shortlet' && d.pricePeriod === 'night'),
     { message: 'Price period does not match listing type', path: ['pricePeriod'] },
   )
-  .refine((d) => (d.lat == null) === (d.lng == null), { message: 'Map pin needs both latitude and longitude', path: ['lat'] });
+  .refine((d) => (d.lat == null) === (d.lng == null), { message: 'Map pin needs both latitude and longitude', path: ['lat'] })
+  // Buyers must see what title they would get. "No registered title" is an allowed, honest answer.
+  .refine((d) => !(d.listingType === 'sale' || d.propertyType === 'land') || d.titleDocument, {
+    message: 'Choose the title document for properties and land for sale', path: ['titleDocument'],
+  });
 
 function toColumns(d) {
   return {
@@ -76,7 +86,15 @@ function toColumns(d) {
     caution_deposit: d.cautionDeposit,
     service_charge: d.serviceCharge,
     other_charges: JSON.stringify(d.otherCharges),
+    title_document: d.titleDocument,
   };
+}
+
+// Status a listing should have when nothing is holding it back.
+async function liveStatusFor(ownerId) {
+  const [owner] = await query('SELECT identity_status FROM users WHERE id = ?', [ownerId]);
+  const mustVerify = getSettings().listings.requireIdentityToPublish;
+  return owner.identity_status === 'verified' || !mustVerify ? 'active' : 'pending_identity';
 }
 
 async function loadOwned(id, user) {
@@ -138,7 +156,7 @@ router.get('/', async (req, res) => {
   const { whereSql, params } = buildSearchWhere(searchFilters(f));
   const rows = await query(
     `SELECT ${CARD_FIELDS} FROM listings l JOIN users u ON u.id = l.owner_id
-     WHERE ${whereSql} ORDER BY featured DESC, ${SORTS[f.sort]} LIMIT ? OFFSET ?`,
+     WHERE ${whereSql} ORDER BY featured DESC, u.search_penalty ASC, ${SORTS[f.sort]} LIMIT ? OFFSET ?`,
     [...params, f.pageSize, (f.page - 1) * f.pageSize],
   );
   const [{ total }] = await query(`SELECT COUNT(*) AS total FROM listings l WHERE ${whereSql}`, params);
@@ -213,7 +231,7 @@ router.delete('/:id/save', requireAuth, async (req, res) => {
 // ---------- Advertiser's own listings ----------
 router.get('/mine', requireAuth, async (req, res) => {
   const rows = await query(
-    `SELECT ${CARD_FIELDS}, l.views, l.featured_until, l.authority_note,
+    `SELECT ${CARD_FIELDS}, l.views, l.featured_until, l.authority_note, l.review_reason,
        (SELECT COUNT(*) FROM inspections i WHERE i.listing_id = l.id) AS inspection_count,
        (SELECT COUNT(DISTINCT m.sender_id) FROM messages m WHERE m.listing_id = l.id AND m.sender_id <> l.owner_id) AS enquiry_count,
        (SELECT COUNT(*) FROM reports r WHERE r.listing_id = l.id AND r.status = 'open') AS open_reports
@@ -297,6 +315,9 @@ router.get('/:id', authOptional, async (req, res) => {
       lat: listing.lat == null ? null : Number(addressVisible ? listing.lat : Number(listing.lat).toFixed(2)),
       lng: listing.lng == null ? null : Number(addressVisible ? listing.lng : Number(listing.lng).toFixed(2)),
       exact_location: Boolean(addressVisible),
+      title_checked: Boolean(listing.title_checked_at),
+      title_checked_at: undefined,
+      review_reason: isOwner ? listing.review_reason : undefined,
       views: isOwner ? listing.views : undefined,
       authority_note: isOwner ? listing.authority_note : undefined,
       images,
@@ -324,16 +345,20 @@ router.post('/', requireRole('agent', 'landlord'), async (req, res) => {
   await assertNotOwnDuplicate({ ownerId: req.user.id, cols });
   const mustVerify = getSettings().listings.requireIdentityToPublish;
   cols.status = user.identity_status === 'verified' || !mustVerify ? 'active' : 'pending_identity';
+  const anomaly = await findPriceAnomaly(cols);
+  if (anomaly) Object.assign(cols, { status: 'under_review', review_reason: PRICE_CHECK_REASON });
 
   const result = await query('INSERT INTO listings SET ?, last_confirmed_at = NOW()', [cols]);
   await logListingEvent(result.insertId, req.user.id, 'created', { status: cols.status, title: cols.title });
+  if (anomaly) await logListingEvent(result.insertId, null, 'price_held', { price: cols.price, typical: anomaly.median });
   await flagAddressDuplicates({ listingId: result.insertId, ownerId: req.user.id, cols });
-  res.status(201).json({ id: result.insertId, status: cols.status });
+  res.status(201).json({ id: result.insertId, status: cols.status, priceHeld: Boolean(anomaly) });
 });
 
 router.put('/:id', requireAuth, async (req, res) => {
   const listing = await loadOwned(parseId(req.params.id), req.user);
-  if (['removed', 'under_review'].includes(listing.status)) {
+  const priceHeld = listing.status === 'under_review' && listing.review_reason === PRICE_CHECK_REASON;
+  if (listing.status === 'removed' || (listing.status === 'under_review' && !priceHeld)) {
     throw new HttpError(409, 'This listing is under review and cannot be edited right now');
   }
   const data = listingSchema.parse(req.body);
@@ -349,14 +374,32 @@ router.put('/:id', requireAuth, async (req, res) => {
   if (authorityReset) {
     Object.assign(cols, { authority_status: 'unverified', authority_doc_file: null, authority_note: null });
   }
+  // A moderator's title check applies to one declared title at one location.
+  if (listing.title_checked_at && (locationChanged || cols.title_document !== listing.title_document)) {
+    cols.title_checked_at = null;
+  }
+
+  // Price check: hold a live listing whose new price looks like bait; release a held one once fixed.
+  let priceStatus = null;
+  if (priceHeld || ['active', 'stale', 'pending_identity'].includes(listing.status)) {
+    const anomaly = await findPriceAnomaly(cols, listing.id);
+    if (anomaly && !priceHeld) {
+      Object.assign(cols, { status: 'under_review', review_reason: PRICE_CHECK_REASON });
+      priceStatus = 'held';
+    } else if (!anomaly && priceHeld) {
+      Object.assign(cols, { status: await liveStatusFor(listing.owner_id), review_reason: null });
+      priceStatus = 'released';
+    }
+  }
 
   const changes = diffColumns(listing, cols);
   await query('UPDATE listings SET ? WHERE id = ?', [cols, listing.id]);
   if (Object.keys(changes).length) {
     await logListingEvent(listing.id, req.user.id, 'updated', { changes, ...(authorityReset && { authorityReset: true }) });
   }
+  if (priceStatus) await logListingEvent(listing.id, null, priceStatus === 'held' ? 'price_held' : 'price_released', { price: cols.price });
   if (locationChanged) await flagAddressDuplicates({ listingId: listing.id, ownerId: listing.owner_id, cols });
-  res.json({ ok: true, authorityReset });
+  res.json({ ok: true, authorityReset, priceStatus, status: cols.status || listing.status });
 });
 
 // ---------- Photos ----------

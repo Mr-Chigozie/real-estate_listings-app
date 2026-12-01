@@ -6,7 +6,7 @@ import { ListingCard } from '../components/ListingCard.jsx';
 import { ReportForm } from '../components/ReportForm.jsx';
 import { TrustBadges } from '../components/TrustBadges.jsx';
 import { Empty, ErrorText, Loading, Modal } from '../components/ui.jsx';
-import { formatDate } from '../format.js';
+import { formatDate, replyTimeLabel } from '../format.js';
 
 export default function AgentProfile() {
   const { id } = useParams();
@@ -43,6 +43,9 @@ export default function AgentProfile() {
           <div><strong>{stats.completedInspections}</strong><span>Inspections done</span></div>
           <div><strong>{stats.avgRating ?? '–'}</strong><span>{stats.reviewCount} reviews</span></div>
           <div className={stats.upheldComplaints ? 'warn' : ''}><strong>{stats.upheldComplaints}</strong><span>Upheld complaints</span></div>
+          {stats.responseMinutes != null && (
+            <div><strong>⏱</strong><span>{replyTimeLabel(stats.responseMinutes)}</span></div>
+          )}
         </div>
       </section>
       <p className="fine">

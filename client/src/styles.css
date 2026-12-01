@@ -307,3 +307,8 @@ code.secret { font-size: 0.95rem; letter-spacing: 0.05em; word-break: break-all;
 .backup-codes { display: grid; grid-template-columns: repeat(2, minmax(0, 160px)); gap: 6px 16px; list-style: none; padding: 0; margin: 10px 0; }
 .backup-codes code { font-size: 1rem; }
 .badge-ok { background: var(--green-soft); color: var(--green-dark); border-color: #bfe3cf; vertical-align: middle; }
+
+/* Radio choices inside forms */
+fieldset.choice { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0; display: grid; gap: 6px; }
+fieldset.choice legend { font-weight: 500; font-size: 0.92rem; padding: 0 4px; }
+.facts .badge { display: inline-block; margin-top: 4px; }

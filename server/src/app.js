@@ -7,6 +7,7 @@ import { config } from './config.js';
 import { pool } from './db.js';
 import { runListingAlerts } from './jobs/alerts.js';
 import { runFreshnessSweep } from './jobs/freshness.js';
+import { runResponsivenessUpdate } from './jobs/responsiveness.js';
 import { rateLimit } from './middleware/rateLimit.js';
 import { ensureFreshSettings } from './services/settings.js';
 import { readFile } from './services/storage.js';
@@ -74,7 +75,8 @@ app.get('/api/cron/daily', async (req, res) => {
   }
   const freshness = await runFreshnessSweep();
   const alerts = await runListingAlerts();
-  res.json({ freshness, alerts });
+  const responsiveness = await runResponsivenessUpdate();
+  res.json({ freshness, alerts, responsiveness });
 });
 
 // ---------- Rate limits (abuse protection) ----------

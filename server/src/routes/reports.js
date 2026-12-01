@@ -15,7 +15,7 @@ const reportSchema = z
     listingId: z.coerce.number().int().positive().optional(),
     agentId: z.coerce.number().int().positive().optional(),
     reason: z.enum([
-      'fake_listing', 'already_taken', 'price_mismatch', 'upfront_payment_request',
+      'fake_listing', 'already_taken', 'bait_and_switch', 'price_mismatch', 'upfront_payment_request',
       'impersonation', 'agent_misconduct', 'other',
     ]),
     details: z.string().trim().min(20, 'Please describe what happened (at least 20 characters)').max(4000),
@@ -51,7 +51,7 @@ router.post('/', privateUpload.array('evidence', 5), async (req, res) => {
     );
     if (Number(reporters) >= getSettings().listings.autoReviewReportThreshold) {
       const hidden = await query(
-        `UPDATE listings SET status = 'under_review' WHERE id = ? AND status IN ('active','stale')`, [data.listingId],
+        `UPDATE listings SET status = 'under_review', review_reason = 'reports' WHERE id = ? AND status IN ('active','stale')`, [data.listingId],
       );
       if (hidden.affectedRows) {
         await logListingEvent(data.listingId, null, 'auto_hidden', { reason: `${reporters} users reported it` });

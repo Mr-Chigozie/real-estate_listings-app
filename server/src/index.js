@@ -3,6 +3,7 @@ import app from './app.js';
 import { config } from './config.js';
 import { startAlertsJob } from './jobs/alerts.js';
 import { startFreshnessJob } from './jobs/freshness.js';
+import { startResponsivenessJob } from './jobs/responsiveness.js';
 import { loadSettings } from './services/settings.js';
 
 await loadSettings();
@@ -11,4 +12,5 @@ app.listen(config.port, () => {
   console.log(`9jalistings API on http://localhost:${config.port}`);
   startFreshnessJob();
   startAlertsJob();
+  startResponsivenessJob();
 });

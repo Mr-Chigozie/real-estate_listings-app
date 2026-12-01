@@ -13,6 +13,8 @@ const requestSchema = z.object({
   listingId: z.coerce.number().int().positive(),
   preferredDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick a date'),
   preferredTime: z.enum(['morning', 'afternoon', 'evening']),
+  // 'video': a live video-call tour, for people who can't visit yet (e.g. relocating or abroad).
+  mode: z.enum(['in_person', 'video']).default('in_person'),
   message: z.string().trim().max(1000).optional(),
 });
 
@@ -34,8 +36,8 @@ router.post('/', async (req, res) => {
   if (open.length) throw new HttpError(409, 'You already have an open inspection request for this property');
 
   const result = await query(
-    'INSERT INTO inspections (listing_id, requester_id, preferred_date, preferred_time, message) VALUES (?, ?, ?, ?, ?)',
-    [listing.id, req.user.id, data.preferredDate, data.preferredTime, data.message || null],
+    'INSERT INTO inspections (listing_id, requester_id, preferred_date, preferred_time, mode, message) VALUES (?, ?, ?, ?, ?, ?)',
+    [listing.id, req.user.id, data.preferredDate, data.preferredTime, data.mode, data.message || null],
   );
   notifyInspectionRequested(result.insertId);
   res.status(201).json({ id: result.insertId });

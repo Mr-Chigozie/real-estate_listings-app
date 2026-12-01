@@ -5,6 +5,7 @@ import { requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
 import { notifyAuthorityDecision, notifyIdentityDecision, notifyReportResolved } from '../services/notifications.js';
 import { logListingEvent } from '../services/listingEvents.js';
+import { PRICE_CHECK_REASON, findPriceAnomaly } from '../services/priceCheck.js';
 import { getSettings } from '../services/settings.js';
 import { readFile } from '../services/storage.js';
 import { HttpError, parseId, parseJsonArray } from '../utils.js';
@@ -18,7 +19,7 @@ router.get('/queue', async (_req, res) => {
      FROM users WHERE identity_status = 'pending' ORDER BY id ASC`,
   );
   const authorities = await query(
-    `SELECT l.id, l.title, l.area, l.city, l.state, l.address, l.authority_type, l.authority_doc_file,
+    `SELECT l.id, l.title, l.area, l.city, l.state, l.address, l.authority_type, l.authority_doc_file, l.title_document,
        u.id AS owner_id, u.name AS owner_name, u.identity_status AS owner_identity
      FROM listings l JOIN users u ON u.id = l.owner_id WHERE l.authority_status = 'pending' ORDER BY l.id ASC`,
   );
@@ -32,9 +33,16 @@ router.get('/queue', async (_req, res) => {
      WHERE r.status = 'open' ORDER BY r.id ASC`,
   );
   const underReview = await query(
-    `SELECT l.id, l.title, u.name AS owner_name FROM listings l JOIN users u ON u.id = l.owner_id
+    `SELECT l.id, l.title, l.review_reason, l.price, l.price_period, l.state, l.city, l.listing_type, l.property_type,
+       l.bedrooms, u.name AS owner_name
+     FROM listings l JOIN users u ON u.id = l.owner_id
      WHERE l.status = 'under_review' ORDER BY l.updated_at ASC`,
   );
+  for (const l of underReview) {
+    if (l.review_reason === PRICE_CHECK_REASON) {
+      l.typical_price = (await findPriceAnomaly(l, l.id))?.median ?? null;
+    }
+  }
   const duplicates = await query(
     `SELECT f.id, f.reason, f.created_at,
        a.id AS a_id, a.title AS a_title, a.status AS a_status, a.address AS a_address, a.city AS a_city, a.created_at AS a_created,
@@ -72,6 +80,8 @@ router.get('/stats', async (_req, res) => {
 const decisionSchema = z.object({
   decision: z.enum(['verified', 'rejected']),
   note: z.string().trim().max(255).optional(),
+  // Authority checks only: the uploaded document is the declared title document, and it checks out.
+  titleChecked: z.boolean().optional(),
 });
 
 router.post('/users/:id/identity', async (req, res) => {
@@ -97,15 +107,18 @@ router.post('/users/:id/identity', async (req, res) => {
 
 router.post('/listings/:id/authority', async (req, res) => {
   const id = parseId(req.params.id);
-  const { decision, note } = decisionSchema.parse(req.body);
+  const { decision, note, titleChecked } = decisionSchema.parse(req.body);
+  const markTitle = decision === 'verified' && titleChecked;
   const result = await query(
-    `UPDATE listings SET authority_status = ?, authority_note = ? WHERE id = ? AND authority_status = 'pending'`,
-    [decision, note || null, id],
+    `UPDATE listings SET authority_status = ?, authority_note = ?,
+       title_checked_at = IF(? AND title_document IS NOT NULL AND title_document <> 'none', NOW(), title_checked_at)
+     WHERE id = ? AND authority_status = 'pending'`,
+    [decision, note || null, markTitle ? 1 : 0, id],
   );
   if (!result.affectedRows) throw new HttpError(404, 'No pending authority check for this listing');
   notifyAuthorityDecision(id, decision, note);
   await audit(req.user.id, `authority.${decision}`, `listing #${id}`, note);
-  await logListingEvent(id, req.user.id, `authority_${decision}`, note ? { note } : null);
+  await logListingEvent(id, req.user.id, `authority_${decision}`, { ...(note && { note }), ...(markTitle && { titleChecked: true }) });
   res.json({ ok: true });
 });
 
@@ -136,7 +149,7 @@ router.post('/listings/:id/moderate', async (req, res) => {
   const mustVerify = getSettings().listings.requireIdentityToPublish;
   const next = listing.identity_status === 'verified' || !mustVerify ? 'active' : 'pending_identity';
   await query(
-    `UPDATE listings SET status = ?, last_confirmed_at = IF(? = 'active', NOW(), last_confirmed_at) WHERE id = ?`,
+    `UPDATE listings SET status = ?, review_reason = NULL, last_confirmed_at = IF(? = 'active', NOW(), last_confirmed_at) WHERE id = ?`,
     [next, next, id],
   );
   await audit(req.user.id, 'listing.restore', `listing #${id}`, `${listing.status} → ${next}`);

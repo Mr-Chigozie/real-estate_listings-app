@@ -36,6 +36,13 @@ const ADDED_COLUMNS = [
   ['users', 'totp_enabled_at', 'DATETIME NULL AFTER totp_secret'],
   ['users', 'totp_last_step', 'BIGINT NULL AFTER totp_enabled_at'],
   ['listings', 'furnishing', "ENUM('unfurnished','semi_furnished','furnished') NULL AFTER bathrooms"],
+  ['listings', 'title_document', "ENUM('c_of_o','governors_consent','deed_of_assignment','registered_survey','gazette','excision','allocation_letter','receipt_only','none') NULL AFTER other_charges"],
+  ['listings', 'title_checked_at', 'DATETIME NULL AFTER title_document'],
+  ['listings', 'review_reason', 'VARCHAR(160) NULL AFTER title_checked_at'],
+  ['users', 'response_minutes', 'INT UNSIGNED NULL AFTER totp_last_step'],
+  ['users', 'response_rate', 'DECIMAL(4,3) NULL AFTER response_minutes'],
+  ['users', 'search_penalty', 'TINYINT(1) NOT NULL DEFAULT 0 AFTER response_rate'],
+  ['inspections', 'mode', "ENUM('in_person','video') NOT NULL DEFAULT 'in_person' AFTER preferred_time"],
 ];
 
 for (const [table, column, definition] of ADDED_COLUMNS) {
@@ -55,11 +62,13 @@ const CHANGED_COLUMNS = [
   // Millisecond precision so a revocation can't round down to before a token issued in the same second.
   ['users', 'password_changed_at', 'DATETIME(3) NULL', (c) => Number(c.DATETIME_PRECISION) >= 3],
   ['users', 'sessions_revoked_at', 'DATETIME(3) NULL', (c) => Number(c.DATETIME_PRECISION) >= 3],
+  // New report reason: bait-and-switch.
+  ['reports', 'reason', "ENUM('fake_listing','already_taken','bait_and_switch','price_mismatch','upfront_payment_request','impersonation','agent_misconduct','other') NOT NULL", (c) => c.COLUMN_TYPE.includes("'bait_and_switch'")],
 ];
 
 for (const [table, column, definition, isCurrent] of CHANGED_COLUMNS) {
   const [[col]] = await connection.query(
-    'SELECT DATETIME_PRECISION FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+    'SELECT DATETIME_PRECISION, COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?',
     [database, table, column],
   );
   if (col && !isCurrent(col)) {

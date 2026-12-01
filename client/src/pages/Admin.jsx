@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, openPrivateFile } from '../api.js';
 import { Empty, ErrorText, Loading } from '../components/ui.jsx';
-import { AUTHORITY_TYPES, REPORT_REASONS, formatDate, naira } from '../format.js';
+import { AUTHORITY_TYPES, PERIOD_SUFFIX, REPORT_REASONS, TITLE_DOCUMENTS, formatDate, naira } from '../format.js';
 
 export default function Admin() {
   const [queue, setQueue] = useState(null);
@@ -33,6 +33,15 @@ export default function Admin() {
   };
 
   const view = (name) => openPrivateFile(name).catch((e) => setError(e.message));
+
+  // Approving authority on a listing that declares a title also asks whether the document IS that title.
+  const approveAuthority = (l) => {
+    const declared = l.title_document && l.title_document !== 'none' ? TITLE_DOCUMENTS[l.title_document] : null;
+    const titleChecked = declared
+      ? window.confirm(`The advertiser says this property has: ${declared}.\n\nIs the uploaded document that title, and does it check out?\n\nOK = also show "Document checked" to buyers.\nCancel = approve authority only.`)
+      : false;
+    act(`/admin/listings/${l.id}/authority`, { decision: 'verified', titleChecked });
+  };
 
   if (!queue) return error ? <ErrorText error={error} /> : <Loading />;
 
@@ -83,10 +92,11 @@ export default function Admin() {
                 <td><Link to={`/listings/${l.id}`}>{l.title}</Link><div className="fine">{l.address}, {l.area}, {l.city}</div></td>
                 <td>{l.owner_name}<div className="fine">ID: {l.owner_identity}</div></td>
                 <td>{AUTHORITY_TYPES[l.authority_type]}
+                  {l.title_document && <div className="fine">Declared title: {TITLE_DOCUMENTS[l.title_document]}</div>}
                   {l.authority_doc_file && <div><button className="btn btn-link" onClick={() => view(l.authority_doc_file)}>View document</button></div>}
                 </td>
                 <td className="actions">
-                  <button className="btn btn-sm btn-primary" onClick={() => decide(`/admin/listings/${l.id}/authority`, 'verified')}>Approve</button>
+                  <button className="btn btn-sm btn-primary" onClick={() => approveAuthority(l)}>Approve</button>
                   <button className="btn btn-sm" onClick={() => decide(`/admin/listings/${l.id}/authority`, 'rejected')}>Reject</button>
                 </td>
               </tr>
@@ -163,7 +173,16 @@ export default function Admin() {
           <tbody>
             {queue.underReview.map((l) => (
               <tr key={l.id}>
-                <td><Link to={`/listings/${l.id}`}>{l.title}</Link><div className="fine">{l.owner_name}</div></td>
+                <td>
+                  <Link to={`/listings/${l.id}`}>{l.title}</Link><div className="fine">{l.owner_name}</div>
+                  {l.review_reason === 'price_check' && (
+                    <div className="fine warn">
+                      Price check: {naira(l.price)}{PERIOD_SUFFIX[l.price_period]}
+                      {l.typical_price ? ` vs typical ${naira(l.typical_price)} for similar listings in ${l.city}` : ' (far below similar listings)'}
+                    </div>
+                  )}
+                  {l.review_reason === 'reports' && <div className="fine warn">Hidden after several reports</div>}
+                </td>
                 <td className="actions">
                   <button className="btn btn-sm" onClick={() => act(`/admin/listings/${l.id}/moderate`, { status: 'active' })}>Restore</button>
                   <button className="btn btn-sm btn-danger" onClick={() => act(`/admin/listings/${l.id}/moderate`, { status: 'removed' }, 'Remove this listing?')}>Remove</button>

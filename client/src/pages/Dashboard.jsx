@@ -84,6 +84,10 @@ function MyListings() {
             return (
               <ListingCard key={l.id} listing={l} saveable={false} footer={
                 <div className="stack">
+                  {l.review_reason === 'price_check' && (
+                    <p className="fine warn">On hold: the price is far below similar listings. Edit it if it was a typo.</p>
+                  )}
+                  {l.review_reason === 'reports' && <p className="fine warn">Hidden while moderators review reports.</p>}
                   <div className="row-between">
                     <Status value={l.status} />
                     <span className="fine">
@@ -184,7 +188,7 @@ function Inspections() {
                   <tr key={i.id}>
                     <td><Link to={`/listings/${i.listing_id}`}>{i.listing_title}</Link>{i.message && <div className="fine">“{i.message}”</div>}</td>
                     <td>{i.requester_name}<div className="fine">{i.requester_phone}</div></td>
-                    <td>{formatDate(i.preferred_date)}<div className="fine">{i.preferred_time}</div></td>
+                    <td>{formatDate(i.preferred_date)}<div className="fine">{i.preferred_time}</div>{i.mode === 'video' && <div className="fine">🎥 Video tour</div>}</td>
                     <td><Status value={i.status} /></td>
                     <td className="actions">
                       {i.status === 'requested' && <>
@@ -215,7 +219,7 @@ function Inspections() {
                     <Link to={`/listings/${i.listing_id}`}>{i.listing_title}</Link>
                     <div className="fine">{i.address ? `${i.address}, ` : ''}{i.area}, {i.city}</div>
                   </td>
-                  <td>{formatDate(i.preferred_date)}<div className="fine">{i.preferred_time}</div></td>
+                  <td>{formatDate(i.preferred_date)}<div className="fine">{i.preferred_time}</div>{i.mode === 'video' && <div className="fine">🎥 Video tour</div>}</td>
                   <td>{i.advertiser_name}{i.advertiser_phone && <div className="fine">{i.advertiser_phone}</div>}</td>
                   <td><Status value={i.status} />{i.advertiser_note && <div className="fine">{i.advertiser_note}</div>}</td>
                   <td className="actions">

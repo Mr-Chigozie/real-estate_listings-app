@@ -60,9 +60,11 @@ export const notifyInspectionRequested = fireAndForget(async (inspectionId) => {
   const [owner, requester] = await Promise.all([getUser(insp.owner_id), getUser(insp.requester_id)]);
   await sendMail({
     to: owner.email,
-    subject: `Inspection request: ${insp.title}`,
+    subject: `${insp.mode === 'video' ? 'Video tour' : 'Inspection'} request: ${insp.title}`,
     text: compose(owner.name, [
-      `${requester.name} would like to inspect "${insp.title}" on ${insp.preferred_date}, ${TIME_LABELS[insp.preferred_time]}.`,
+      insp.mode === 'video'
+        ? `${requester.name} would like a live video tour of "${insp.title}" on ${insp.preferred_date}, ${TIME_LABELS[insp.preferred_time]}. You would video-call them from the property.`
+        : `${requester.name} would like to inspect "${insp.title}" on ${insp.preferred_date}, ${TIME_LABELS[insp.preferred_time]}.`,
       ...(insp.message ? [`Their note: "${insp.message}"`] : []),
       '',
       `Confirm or decline: ${link('/dashboard?tab=inspections')}`,
@@ -71,10 +73,16 @@ export const notifyInspectionRequested = fireAndForget(async (inspectionId) => {
 });
 
 const STATUS_MESSAGES = {
-  confirmed: (i) => [
-    `Your inspection of "${i.title}" on ${i.preferred_date}, ${TIME_LABELS[i.preferred_time]}, is confirmed.`,
-    `Address: ${i.address}, ${i.area}, ${i.city}`,
-  ],
+  confirmed: (i) => (i.mode === 'video'
+    ? [
+      `Your video tour of "${i.title}" on ${i.preferred_date}, ${TIME_LABELS[i.preferred_time]}, is confirmed.`,
+      'The advertiser will video-call you from the property at that time. Ask them to show the street, the meter and every room.',
+      `Address: ${i.address}, ${i.area}, ${i.city}`,
+    ]
+    : [
+      `Your inspection of "${i.title}" on ${i.preferred_date}, ${TIME_LABELS[i.preferred_time]}, is confirmed.`,
+      `Address: ${i.address}, ${i.area}, ${i.city}`,
+    ]),
   declined: (i) => [`Your inspection request for "${i.title}" was declined.`],
   completed: (i) => [
     `Your inspection of "${i.title}" is marked as completed.`,

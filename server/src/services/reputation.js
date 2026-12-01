@@ -10,8 +10,10 @@ export async function agentStats(agentId) {
           WHERE l.owner_id = ? AND i.status = 'completed') AS completed_inspections,
        (SELECT COUNT(*) FROM reviews WHERE agent_id = ? AND status = 'published') AS review_count,
        (SELECT ROUND(AVG(rating), 1) FROM reviews WHERE agent_id = ? AND status = 'published') AS avg_rating,
-       (SELECT COUNT(*) FROM reports WHERE agent_id = ? AND status = 'upheld') AS upheld_complaints`,
-    [agentId, agentId, agentId, agentId, agentId],
+       (SELECT COUNT(*) FROM reports WHERE agent_id = ? AND status = 'upheld') AS upheld_complaints,
+       (SELECT response_minutes FROM users WHERE id = ?) AS response_minutes,
+       (SELECT response_rate FROM users WHERE id = ?) AS response_rate`,
+    [agentId, agentId, agentId, agentId, agentId, agentId, agentId],
   );
   return {
     verifiedTransactions: Number(row.verified_transactions),
@@ -19,6 +21,9 @@ export async function agentStats(agentId) {
     reviewCount: Number(row.review_count),
     avgRating: row.avg_rating === null ? null : Number(row.avg_rating),
     upheldComplaints: Number(row.upheld_complaints),
+    // null until there are enough conversations to judge (see jobs/responsiveness.js)
+    responseMinutes: row.response_minutes === null ? null : Number(row.response_minutes),
+    responseRate: row.response_rate === null ? null : Number(row.response_rate),
   };
 }
 

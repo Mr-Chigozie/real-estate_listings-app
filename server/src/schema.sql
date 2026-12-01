@@ -33,6 +33,11 @@ CREATE TABLE IF NOT EXISTS users (
   totp_secret VARCHAR(255) NULL,
   totp_enabled_at DATETIME NULL,
   totp_last_step BIGINT NULL,
+  -- Responsiveness, recalculated by a scheduled job from the last 90 days of messages.
+  response_minutes INT UNSIGNED NULL,
+  response_rate DECIMAL(4,3) NULL,
+  -- 1 = ranked lower in search (slow replies, or upheld bait/already-taken reports).
+  search_penalty TINYINT(1) NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -102,6 +107,12 @@ CREATE TABLE IF NOT EXISTS listings (
   caution_deposit BIGINT UNSIGNED NOT NULL DEFAULT 0,
   service_charge BIGINT UNSIGNED NOT NULL DEFAULT 0,
   other_charges JSON NULL,
+  -- Title document the advertiser says the property has (required for sales and land).
+  title_document ENUM('c_of_o','governors_consent','deed_of_assignment','registered_survey','gazette','excision','allocation_letter','receipt_only','none') NULL,
+  -- Set when a moderator has seen that title document; cleared if the declared title changes.
+  title_checked_at DATETIME NULL,
+  -- Why the listing is under_review (e.g. reports, or a price far below similar listings).
+  review_reason VARCHAR(160) NULL,
   status ENUM('pending_identity','active','stale','under_review','let','sold','withdrawn','removed') NOT NULL DEFAULT 'pending_identity',
   -- Authority: "may this person advertise THIS property?"
   authority_status ENUM('unverified','pending','verified','rejected') NOT NULL DEFAULT 'unverified',
@@ -138,6 +149,7 @@ CREATE TABLE IF NOT EXISTS inspections (
   requester_id INT UNSIGNED NOT NULL,
   preferred_date DATE NOT NULL,
   preferred_time VARCHAR(20) NOT NULL,
+  mode ENUM('in_person','video') NOT NULL DEFAULT 'in_person',
   message VARCHAR(1000) NULL,
   status ENUM('requested','confirmed','declined','completed','cancelled','no_show') NOT NULL DEFAULT 'requested',
   advertiser_note VARCHAR(500) NULL,
@@ -202,7 +214,7 @@ CREATE TABLE IF NOT EXISTS reports (
   listing_id INT UNSIGNED NULL,
   agent_id INT UNSIGNED NULL,
   reporter_id INT UNSIGNED NOT NULL,
-  reason ENUM('fake_listing','already_taken','price_mismatch','upfront_payment_request','impersonation','agent_misconduct','other') NOT NULL,
+  reason ENUM('fake_listing','already_taken','bait_and_switch','price_mismatch','upfront_payment_request','impersonation','agent_misconduct','other') NOT NULL,
   details TEXT NOT NULL,
   evidence JSON NULL,
   status ENUM('open','upheld','dismissed') NOT NULL DEFAULT 'open',

@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import { LocationPicker } from '../components/Map.jsx';
 import { ErrorText, Loading, Status } from '../components/ui.jsx';
-import { AUTHORITY_TYPES, FURNISHING, NIGERIAN_STATES, PROPERTY_TYPES, naira } from '../format.js';
+import { AUTHORITY_TYPES, FURNISHING, NIGERIAN_STATES, PROPERTY_TYPES, TITLE_DOCUMENTS, naira } from '../format.js';
 import { useSettings } from '../settings.jsx';
 
 const PERIODS = {
@@ -14,7 +14,7 @@ const PERIODS = {
 };
 
 const EMPTY = {
-  title: '', description: '', listingType: 'rent', propertyType: 'flat', bedrooms: 1, bathrooms: 1, furnishing: '',
+  title: '', description: '', listingType: 'rent', propertyType: 'flat', bedrooms: 1, bathrooms: 1, furnishing: '', titleDocument: '',
   state: 'Lagos', city: '', area: '', address: '', lat: null, lng: null, price: '', pricePeriod: 'year',
   agencyFee: 0, legalFee: 0, cautionDeposit: 0, serviceCharge: 0, otherCharges: [],
 };
@@ -32,7 +32,7 @@ function prefilled(params) {
 function fromListing(l) {
   return {
     title: l.title, description: l.description, listingType: l.listing_type, propertyType: l.property_type,
-    bedrooms: l.bedrooms, bathrooms: l.bathrooms, furnishing: l.furnishing || '', state: l.state, city: l.city, area: l.area, address: l.address,
+    bedrooms: l.bedrooms, bathrooms: l.bathrooms, furnishing: l.furnishing || '', titleDocument: l.title_document || '', state: l.state, city: l.city, area: l.area, address: l.address,
     lat: l.lat ?? null, lng: l.lng ?? null,
     price: l.price, pricePeriod: l.price_period, agencyFee: l.agency_fee, legalFee: l.legal_fee,
     cautionDeposit: l.caution_deposit, serviceCharge: l.service_charge, otherCharges: l.other_charges || [],
@@ -88,10 +88,21 @@ export default function ListingForm() {
     e.preventDefault();
     setBusy(true);
     setError('');
-    const payload = form.propertyType === 'land' ? { ...form, furnishing: '' } : form;
+    const payload = {
+      ...form,
+      ...(form.propertyType === 'land' && { furnishing: '' }),
+      // The title field only applies to sales and land.
+      ...(!(form.listingType === 'sale' || form.propertyType === 'land') && { titleDocument: '' }),
+    };
     try {
       if (id) {
         const res = await api(`/listings/${id}`, { method: 'PUT', body: payload });
+        if (res.priceStatus === 'held') {
+          setError('Saved, but the new price is far below similar listings, so the listing is on hold for a moderator. If it was a typo, correct it and save again.');
+          setBusy(false);
+          window.scrollTo(0, 0);
+          return;
+        }
         if (res.authorityReset) {
           // Stay here so the owner can upload proof for the new location.
           const d = await api(`/listings/${id}`);
@@ -104,7 +115,7 @@ export default function ListingForm() {
         navigate(`/listings/${id}`);
       } else {
         const res = await api('/listings', { method: 'POST', body: payload });
-        navigate(`/listings/${res.id}/edit?created=1`);
+        navigate(`/listings/${res.id}/edit?created=1${res.priceHeld ? "&held=1" : ""}`);
       }
     } catch (err) {
       setError(err.message);
@@ -123,6 +134,12 @@ export default function ListingForm() {
       )}
       {id && params.get('created') && (
         <div className="notice notice-ok">Listing saved. Add photos and proof of authority below to build trust.</div>
+      )}
+      {id && params.get('held') && (
+        <div className="notice">
+          Your listing is on hold because its price is far below similar listings nearby. If that’s a typo, correct the
+          price below and save: it goes live straight away. Otherwise a moderator will review it shortly.
+        </div>
       )}
       {authorityReset && (
         <div className="notice">
@@ -163,6 +180,16 @@ export default function ListingForm() {
             </label>
           )}
         </div>
+
+        {(form.listingType === 'sale' || form.propertyType === 'land') && (
+          <label>Title document
+            <select value={form.titleDocument} onChange={set('titleDocument')} required>
+              <option value="" disabled>Choose the title this property has</option>
+              {Object.entries(TITLE_DOCUMENTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+            <span className="fine">Shown to buyers as “Unverified” until you upload the document below as proof of authority and a moderator checks it.</span>
+          </label>
+        )}
 
         <h2>Location</h2>
         <div className="row">
