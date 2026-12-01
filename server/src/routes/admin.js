@@ -72,7 +72,7 @@ router.get('/stats', async (_req, res) => {
        (SELECT COUNT(*) FROM listings WHERE status = 'active') AS active_listings,
        (SELECT COUNT(*) FROM listings WHERE status = 'stale') AS stale_listings,
        (SELECT COUNT(*) FROM inspections) AS inspections,
-       (SELECT COALESCE(SUM(amount), 0) FROM payments WHERE status = 'success') AS revenue`,
+       (SELECT COALESCE(SUM(amount), 0) FROM payments WHERE status = 'success' AND purpose <> 'inspection_fee') AS revenue`,
   );
   res.json({ stats: row });
 });

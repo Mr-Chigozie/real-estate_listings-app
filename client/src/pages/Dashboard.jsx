@@ -13,7 +13,7 @@ export default function Dashboard() {
   const { user, isAdvertiser } = useAuth();
   const [params, setParams] = useSearchParams();
   const tabs = isAdvertiser
-    ? [['listings', 'My listings'], ['inspections', 'Inspections'], ['deals', 'Deals'], ['billing', 'Billing'], ['saved', 'Saved'], ['reports', 'My reports']]
+    ? [['listings', 'My listings'], ['inspections', 'Inspections'], ['deals', 'Deals'], ['earnings', 'Earnings'], ['billing', 'Billing'], ['saved', 'Saved'], ['reports', 'My reports']]
     : [['saved', 'Saved'], ['inspections', 'Inspections'], ['deals', 'Deals'], ['reports', 'My reports']];
   const tab = tabs.some(([k]) => k === params.get('tab')) ? params.get('tab') : tabs[0][0];
 
@@ -39,6 +39,7 @@ export default function Dashboard() {
       {tab === 'inspections' && <Inspections />}
       {tab === 'deals' && <Deals />}
       {tab === 'billing' && <Billing />}
+      {tab === 'earnings' && <Earnings />}
       {tab === 'reports' && <MyReports />}
       {tab === 'saved' && <SavedListings />}
     </>
@@ -161,8 +162,10 @@ function Inspections() {
   const load = useCallback(() => api('/inspections/mine').then(setData).catch((e) => setError(e.message)), []);
   useEffect(() => { load(); }, [load]);
 
-  async function update(id, status) {
+  async function update(id, status, inspection) {
     setError('');
+    if (status === 'cancelled' && inspection && lateCancelForfeits(inspection)
+      && !window.confirm(`It’s less than 24 hours before the viewing, so the ${naira(inspection.fee_amount)} inspection fee will go to the advertiser. Cancel anyway?`)) return;
     const note = status === 'declined' ? window.prompt('Optional note to the requester') : undefined;
     try {
       await api(`/inspections/${id}`, { method: 'PATCH', body: { status, note: note || undefined } });
@@ -189,7 +192,16 @@ function Inspections() {
                     <td><Link to={`/listings/${i.listing_id}`}>{i.listing_title}</Link>{i.message && <div className="fine">“{i.message}”</div>}</td>
                     <td>{i.requester_name}<div className="fine">{i.requester_phone}</div></td>
                     <td>{formatDate(i.preferred_date)}<div className="fine">{i.preferred_time}</div>{i.mode === 'video' && <div className="fine">🎥 Video tour</div>}</td>
-                    <td><Status value={i.status} /></td>
+                    <td>
+                      <Status value={i.status} />
+                      {i.fee_status && <FeeSummary inspection={i} />}
+                      {i.checkin_code && (
+                        <div className="checkin-code" title="Tell the visitor this code at the property; entering it releases your fee">
+                          Check-in code <strong>{i.checkin_code}</strong>
+                          <span className="fine">Give it to the visitor at the viewing</span>
+                        </div>
+                      )}
+                    </td>
                     <td className="actions">
                       {i.status === 'requested' && <>
                         <button className="btn btn-sm btn-primary" onClick={() => update(i.id, 'confirmed')}>Confirm</button>
@@ -221,13 +233,192 @@ function Inspections() {
                   </td>
                   <td>{formatDate(i.preferred_date)}<div className="fine">{i.preferred_time}</div>{i.mode === 'video' && <div className="fine">🎥 Video tour</div>}</td>
                   <td>{i.advertiser_name}{i.advertiser_phone && <div className="fine">{i.advertiser_phone}</div>}</td>
-                  <td><Status value={i.status} />{i.advertiser_note && <div className="fine">{i.advertiser_note}</div>}</td>
+                  <td>
+                    <Status value={i.status} />{i.advertiser_note && <div className="fine">{i.advertiser_note}</div>}
+                    {i.fee_status && <FeeSummary inspection={i} />}
+                    {i.fee_status && <VisitorFeeActions inspection={i} onChanged={load} />}
+                  </td>
                   <td className="actions">
-                    {['requested', 'confirmed'].includes(i.status) && (
-                      <button className="btn btn-sm" onClick={() => update(i.id, 'cancelled')}>Cancel</button>
+                    {['requested', 'confirmed'].includes(i.status) && i.fee_status !== 'pending' && (
+                      <button className="btn btn-sm" onClick={() => update(i.id, 'cancelled', i)}>Cancel</button>
                     )}
                     {i.status === 'completed' && <Link className="btn btn-sm" to={`/agents/${i.owner_id}`}>Review</Link>}
                   </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+    </>
+  );
+}
+
+// Cancelling a confirmed viewing less than 24 hours ahead releases the fee to the advertiser.
+function lateCancelForfeits(i) {
+  if (i.fee_status !== 'held' || i.status !== 'confirmed') return false;
+  return new Date(`${i.preferred_date}T09:00:00`) - Date.now() < 24 * 3600 * 1000;
+}
+
+function FeeSummary({ inspection: i }) {
+  return (
+    <div className="fee-line">
+      <span className="fine">Inspection fee {naira(i.fee_amount)}:</span> <Status value={i.fee_status === 'pending' ? 'unpaid' : i.fee_status} />
+      {i.fee_status === 'pending' && <div className="fine">Not paid, so the request wasn’t sent. Request again from the listing.</div>}
+      {i.fee_status === 'held' && i.fee_release_after && (
+        <div className="fine">Goes to the advertiser on {formatDate(i.fee_release_after)} unless the visitor disputes.</div>
+      )}
+      {i.fee_status === 'disputed' && <div className="fine">Our team is reviewing this and will decide.</div>}
+      {i.fee_outcome && ['released', 'refunded'].includes(i.fee_status) && <div className="fine">{i.fee_outcome}</div>}
+    </div>
+  );
+}
+
+// The visitor's side of the escrow: enter the check-in code, release, or dispute.
+function VisitorFeeActions({ inspection: i, onChanged }) {
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (i.fee_status !== 'held') return null;
+
+  async function post(action, body) {
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/inspection-fees/${i.id}/${action}`, { method: 'POST', body });
+      onChanged();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const canCheckIn = ['requested', 'confirmed'].includes(i.status);
+  return (
+    <div className="fee-actions">
+      {canCheckIn && (
+        <form className="inline" onSubmit={(e) => { e.preventDefault(); post('checkin', { code }); }}>
+          <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric"
+            placeholder="Check-in code" aria-label="Check-in code from the advertiser" className="code-input" />
+          <button className="btn btn-sm btn-primary" disabled={busy || code.length !== 6}>Confirm visit</button>
+        </form>
+      )}
+      {canCheckIn && <span className="fine">At the viewing, ask the advertiser for the code. Entering it pays them the fee.</span>}
+      <div className="actions">
+        {['confirmed', 'completed', 'no_show'].includes(i.status) && (
+          <button className="btn btn-sm" disabled={busy}
+            onClick={() => window.confirm(`Release the ${naira(i.fee_amount)} fee to the advertiser now?`) && post('release')}>
+            Release fee
+          </button>
+        )}
+        {i.fee_release_after && (
+          <button className="btn btn-sm btn-link danger" disabled={busy} onClick={() => {
+            const note = window.prompt('What went wrong? (e.g. nobody turned up). Our team will review it.');
+            if (note) post('dispute', { note });
+          }}>Dispute</button>
+        )}
+      </div>
+      <ErrorText error={error} />
+    </div>
+  );
+}
+
+// Advertisers: inspection fees earned and withdrawals to a bank account.
+function Earnings() {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const load = useCallback(() => api('/inspection-fees/earnings').then(setData).catch((e) => setError(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+
+  async function withdraw(e) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    setBusy(true);
+    setError('');
+    setDone(false);
+    try {
+      await api('/inspection-fees/payouts', { method: 'POST', body: Object.fromEntries(new FormData(form)) });
+      form.reset();
+      setDone(true);
+      load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!data) return error ? <ErrorText error={error} /> : <Loading />;
+  const { balance, fees, payouts } = data;
+  return (
+    <>
+      <div className="stat-grid wide">
+        <div><strong>{naira(balance.available)}</strong><span>Available to withdraw</span></div>
+        <div><strong>{naira(balance.onHold)}</strong><span>Held until viewings happen</span></div>
+        <div><strong>{naira(balance.earned)}</strong><span>Earned in total</span></div>
+        <div><strong>{naira(balance.withdrawn)}</strong><span>Withdrawn or requested</span></div>
+      </div>
+      <p className="fine">
+        Inspection fees are paid to you once the visitor enters your check-in code at the viewing, releases it themselves,
+        or doesn’t dispute after you mark the viewing as done. Set a fee on any listing’s edit page.
+      </p>
+
+      <section className="card pad">
+        <h2>Withdraw to your bank account</h2>
+        {balance.available < 1000 ? (
+          <p className="fine">You can withdraw once you have at least ₦1,000 available.</p>
+        ) : (
+          <form className="form" onSubmit={withdraw}>
+            <div className="row">
+              <label>Amount (₦)<input type="number" name="amount" min="1000" max={balance.available} defaultValue={balance.available} required /></label>
+              <label>Bank<input name="bankName" required placeholder="e.g. GTBank" /></label>
+            </div>
+            <div className="row">
+              <label>Account number<input name="accountNumber" required inputMode="numeric" pattern="\d{10}" maxLength={10} placeholder="10 digits" /></label>
+              <label>Account name<input name="accountName" required /></label>
+            </div>
+            <p className="fine">Payouts are checked and sent by our team, usually within 2 working days. The account should be in your name.</p>
+            <ErrorText error={error} />
+            {done && <p className="ok-text">Request sent. We’ll let you know when it’s paid.</p>}
+            <button className="btn btn-primary" disabled={busy}>{busy ? 'Sending…' : 'Request payout'}</button>
+          </form>
+        )}
+      </section>
+
+      {payouts.length > 0 && (
+        <section>
+          <h2>Payouts</h2>
+          <table className="table">
+            <thead><tr><th>Requested</th><th>Amount</th><th>To</th><th>Status</th></tr></thead>
+            <tbody>
+              {payouts.map((p) => (
+                <tr key={p.id}>
+                  <td>{formatDate(p.created_at)}</td>
+                  <td>{naira(p.amount)}</td>
+                  <td>{p.bank_name} {p.account}<div className="fine">{p.account_name}</div></td>
+                  <td><Status value={p.status} />{(p.reference || p.note) && <div className="fine">{p.reference || p.note}</div>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      <section>
+        <h2>Inspection fees</h2>
+        {fees.length === 0 ? <Empty>No inspection fees yet.</Empty> : (
+          <table className="table">
+            <thead><tr><th>Property</th><th>Visitor</th><th>Amount</th><th>Status</th></tr></thead>
+            <tbody>
+              {fees.map((f) => (
+                <tr key={f.inspection_id}>
+                  <td>{f.listing_title}</td>
+                  <td>{f.visitor_name}</td>
+                  <td>{naira(f.amount - f.platform_fee)}{f.platform_fee > 0 && <div className="fine">after {naira(f.platform_fee)} fee</div>}</td>
+                  <td><Status value={f.status} />{f.outcome && <div className="fine">{f.outcome}</div>}</td>
                 </tr>
               ))}
             </tbody>
@@ -359,7 +550,7 @@ function Billing() {
             {payments.map((p) => (
               <tr key={p.reference}>
                 <td>{formatDate(p.created_at)}</td>
-                <td>{p.purpose === 'promotion' ? `Feature: ${p.listing_title}` : `${p.plan} subscription`}</td>
+                <td>{p.purpose === 'promotion' ? `Feature: ${p.listing_title}` : p.purpose === 'inspection_fee' ? `Inspection fee: ${p.listing_title}` : `${p.plan} subscription`}</td>
                 <td>{naira(p.amount)}</td>
                 <td><Status value={p.status} /></td>
                 <td className="fine">{p.reference}</td>

@@ -16,7 +16,7 @@ const router = Router();
 // Only a hash of the reset token is stored, so a database leak can't be used to reset passwords.
 const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
 
-const USER_FIELDS = `id, name, email, phone, whatsapp, role, business_name, bio, identity_status,
+const USER_FIELDS = `id, name, email, phone, role, business_name, bio, identity_status,
   identity_note, plan, plan_expires_at, created_at, (totp_enabled_at IS NOT NULL) AS two_factor`;
 
 export async function loadUser(id) {
@@ -133,7 +133,6 @@ const profileSchema = z.object({
   phone,
   businessName: z.string().trim().max(150).optional().nullable(),
   bio: z.string().trim().max(2000).optional().nullable(),
-  whatsapp: z.boolean().optional(),
 });
 
 router.patch('/me', requireAuth, async (req, res) => {
@@ -142,9 +141,6 @@ router.patch('/me', requireAuth, async (req, res) => {
   await query('UPDATE users SET name = ?, phone = ?, business_name = ?, bio = ? WHERE id = ?', [
     data.name, data.phone, data.businessName || null, data.bio || null, req.user.id,
   ]);
-  if (data.whatsapp !== undefined) {
-    await query('UPDATE users SET whatsapp = ? WHERE id = ?', [data.whatsapp ? 1 : 0, req.user.id]);
-  }
   res.json({ user: await loadUser(req.user.id) });
 });
 

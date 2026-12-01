@@ -6,8 +6,6 @@ CREATE TABLE IF NOT EXISTS users (
   name VARCHAR(120) NOT NULL,
   email VARCHAR(190) NOT NULL UNIQUE,
   phone VARCHAR(20) NOT NULL,
-  -- Whether the phone number can be reached on WhatsApp (shows a WhatsApp button on listings).
-  whatsapp TINYINT(1) NOT NULL DEFAULT 1,
   password_hash VARCHAR(100) NOT NULL,
   role ENUM('seeker','agent','landlord','admin') NOT NULL DEFAULT 'seeker',
   business_name VARCHAR(150) NULL,
@@ -106,6 +104,8 @@ CREATE TABLE IF NOT EXISTS listings (
   legal_fee BIGINT UNSIGNED NOT NULL DEFAULT 0,
   caution_deposit BIGINT UNSIGNED NOT NULL DEFAULT 0,
   service_charge BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  -- Optional fee to view the property, paid through the platform and held until the inspection happens.
+  inspection_fee INT UNSIGNED NOT NULL DEFAULT 0,
   other_charges JSON NULL,
   -- Title document the advertiser says the property has (required for sales and land).
   title_document ENUM('c_of_o','governors_consent','deed_of_assignment','registered_survey','gazette','excision','allocation_letter','receipt_only','none') NULL,
@@ -139,6 +139,8 @@ CREATE TABLE IF NOT EXISTS listing_images (
   position SMALLINT UNSIGNED NOT NULL DEFAULT 0,
   -- SHA-256 of the file, to spot the same photo reused on another advertiser's listing.
   hash CHAR(64) NULL,
+  -- 64-bit visual fingerprint (dHash): still matches after resizing, re-compressing or screenshotting.
+  phash BIGINT UNSIGNED NULL,
   INDEX idx_images_hash (hash),
   CONSTRAINT fk_images_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE
 );
@@ -166,6 +168,8 @@ CREATE TABLE IF NOT EXISTS messages (
   sender_id INT UNSIGNED NOT NULL,
   recipient_id INT UNSIGNED NOT NULL,
   body TEXT NOT NULL,
+  -- Set when the message records an offer being made or answered; the chat shows it as an offer card.
+  offer_id INT UNSIGNED NULL,
   read_at DATETIME NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_messages_recipient (recipient_id),
@@ -244,9 +248,10 @@ CREATE TABLE IF NOT EXISTS onboarding (
 CREATE TABLE IF NOT EXISTS payments (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   user_id INT UNSIGNED NOT NULL,
-  purpose ENUM('promotion','subscription') NOT NULL,
+  purpose ENUM('promotion','subscription','inspection_fee') NOT NULL,
   plan VARCHAR(30) NOT NULL,
   listing_id INT UNSIGNED NULL,
+  inspection_id INT UNSIGNED NULL,
   amount BIGINT UNSIGNED NOT NULL,
   reference VARCHAR(64) NOT NULL UNIQUE,
   provider ENUM('paystack','mock') NOT NULL,
@@ -315,4 +320,80 @@ CREATE TABLE IF NOT EXISTS user_recovery_codes (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_recovery (user_id, code_hash),
   CONSTRAINT fk_recovery_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- Inspection-fee escrow. The renter pays through the platform; the money is held until the
+-- inspection happens (released to the advertiser's earnings) or doesn't (refunded).
+CREATE TABLE IF NOT EXISTS inspection_fees (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  inspection_id INT UNSIGNED NOT NULL UNIQUE,
+  payer_id INT UNSIGNED NOT NULL,
+  payee_id INT UNSIGNED NOT NULL,
+  amount INT UNSIGNED NOT NULL,
+  -- Platform's share, kept on release (0 by default; set in Admin → Payments).
+  platform_fee INT UNSIGNED NOT NULL DEFAULT 0,
+  payment_id INT UNSIGNED NULL,
+  status ENUM('pending','held','released','refunded','disputed') NOT NULL DEFAULT 'pending',
+  -- The advertiser gives this code to the visitor at the property; entering it releases the fee.
+  checkin_code CHAR(6) NOT NULL,
+  -- Wrong codes entered; the code locks after a few so it can't be guessed.
+  checkin_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  -- When the fee releases automatically unless the renter disputes (set when marked done / no-show).
+  release_after DATETIME NULL,
+  outcome VARCHAR(160) NULL,
+  dispute_note VARCHAR(1000) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  held_at DATETIME NULL,
+  settled_at DATETIME NULL,
+  INDEX idx_fees_payee (payee_id, status),
+  INDEX idx_fees_status (status),
+  CONSTRAINT fk_fee_inspection FOREIGN KEY (inspection_id) REFERENCES inspections(id),
+  CONSTRAINT fk_fee_payer FOREIGN KEY (payer_id) REFERENCES users(id),
+  CONSTRAINT fk_fee_payee FOREIGN KEY (payee_id) REFERENCES users(id)
+);
+
+-- Advertisers withdrawing released inspection fees to their bank account; an admin pays them.
+CREATE TABLE IF NOT EXISTS payouts (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  amount INT UNSIGNED NOT NULL,
+  bank_name VARCHAR(80) NOT NULL,
+  account_number CHAR(10) NOT NULL,
+  account_name VARCHAR(120) NOT NULL,
+  status ENUM('requested','paid','rejected') NOT NULL DEFAULT 'requested',
+  reference VARCHAR(80) NULL,
+  note VARCHAR(255) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  processed_at DATETIME NULL,
+  processed_by INT UNSIGNED NULL,
+  INDEX idx_payouts_user (user_id),
+  INDEX idx_payouts_status (status),
+  CONSTRAINT fk_payout_user FOREIGN KEY (user_id) REFERENCES users(id)
+);
+
+-- Formal offers made inside the chat. A counter-offer is a new row pointing at the one it answers.
+CREATE TABLE IF NOT EXISTS offers (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  reference VARCHAR(20) NOT NULL UNIQUE,
+  listing_id INT UNSIGNED NOT NULL,
+  -- The prospective tenant/buyer and the advertiser; fixed for the whole negotiation.
+  client_id INT UNSIGNED NOT NULL,
+  owner_id INT UNSIGNED NOT NULL,
+  sender_id INT UNSIGNED NOT NULL,
+  parent_id INT UNSIGNED NULL,
+  amount BIGINT UNSIGNED NOT NULL,
+  move_in_date DATE NULL,
+  lease_months SMALLINT UNSIGNED NULL,
+  conditions VARCHAR(1000) NULL,
+  status ENUM('pending','accepted','declined','countered','withdrawn','expired') NOT NULL DEFAULT 'pending',
+  -- Listing price and fees when accepted, so the letter doesn't change if the listing is edited later.
+  terms_snapshot TEXT NULL,
+  expires_at DATETIME NOT NULL,
+  responded_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_offers_thread (listing_id, client_id),
+  CONSTRAINT fk_offer_listing FOREIGN KEY (listing_id) REFERENCES listings(id),
+  CONSTRAINT fk_offer_client FOREIGN KEY (client_id) REFERENCES users(id),
+  CONSTRAINT fk_offer_owner FOREIGN KEY (owner_id) REFERENCES users(id),
+  CONSTRAINT fk_offer_parent FOREIGN KEY (parent_id) REFERENCES offers(id)
 );

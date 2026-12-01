@@ -29,6 +29,17 @@ export async function verifyTransaction(reference, expectedAmount) {
   return body.data.status === 'success' && body.data.amount === expectedAmount * 100 && body.data.currency === 'NGN';
 }
 
+// Returns a successful transaction's money to the payer (amount in Naira). Throws if Paystack refuses.
+export async function refundTransaction(reference, amount) {
+  const res = await fetch(`${BASE}/refund`, {
+    method: 'POST',
+    headers: headers(),
+    body: JSON.stringify({ transaction: reference, amount: amount * 100 }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || !body.status) throw new HttpError(502, `Paystack refused the refund: ${body.message || res.status}`);
+}
+
 export function isValidWebhookSignature(rawBody, signature) {
   if (!paymentsLive || !rawBody || typeof signature !== 'string') return false;
   const expected = crypto.createHmac('sha512', config.paystackSecret).update(rawBody).digest('hex');

@@ -13,7 +13,7 @@ if (PASSWORD.length < (isLocalDb ? 8 : 10)) {
   process.exit(1);
 }
 
-const tables = ['files', 'admin_audit', 'settings', 'onboarding', 'password_resets', 'payments', 'reviews', 'transactions', 'reports', 'messages', 'inspections', 'listing_images', 'listings', 'users'];
+const tables = ['offers', 'payouts', 'inspection_fees', 'files', 'admin_audit', 'settings', 'onboarding', 'password_resets', 'payments', 'reviews', 'transactions', 'reports', 'messages', 'inspections', 'listing_images', 'listings', 'users'];
 await query('SET FOREIGN_KEY_CHECKS = 0');
 for (const t of tables) await query(`TRUNCATE TABLE ${t}`);
 await query('SET FOREIGN_KEY_CHECKS = 1');

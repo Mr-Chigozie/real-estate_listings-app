@@ -16,7 +16,7 @@ const PERIODS = {
 const EMPTY = {
   title: '', description: '', listingType: 'rent', propertyType: 'flat', bedrooms: 1, bathrooms: 1, furnishing: '', titleDocument: '',
   state: 'Lagos', city: '', area: '', address: '', lat: null, lng: null, price: '', pricePeriod: 'year',
-  agencyFee: 0, legalFee: 0, cautionDeposit: 0, serviceCharge: 0, otherCharges: [],
+  agencyFee: 0, legalFee: 0, cautionDeposit: 0, serviceCharge: 0, inspectionFee: 0, otherCharges: [],
 };
 
 // The onboarding launch plan links here with ?type=&state=&propertyType=.
@@ -35,7 +35,7 @@ function fromListing(l) {
     bedrooms: l.bedrooms, bathrooms: l.bathrooms, furnishing: l.furnishing || '', titleDocument: l.title_document || '', state: l.state, city: l.city, area: l.area, address: l.address,
     lat: l.lat ?? null, lng: l.lng ?? null,
     price: l.price, pricePeriod: l.price_period, agencyFee: l.agency_fee, legalFee: l.legal_fee,
-    cautionDeposit: l.caution_deposit, serviceCharge: l.service_charge, otherCharges: l.other_charges || [],
+    cautionDeposit: l.caution_deposit, serviceCharge: l.service_charge, inspectionFee: l.inspection_fee || 0, otherCharges: l.other_charges || [],
   };
 }
 
@@ -44,6 +44,7 @@ export default function ListingForm() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const { features, inspectionFees } = useSettings();
   const [form, setForm] = useState(() => (id ? null : prefilled(params)));
   const [listing, setListing] = useState(null);
   const [error, setError] = useState('');
@@ -235,6 +236,15 @@ export default function ListingForm() {
           <label>Caution deposit (₦)<input type="number" min="0" value={form.cautionDeposit} onChange={set('cautionDeposit')} /></label>
           <label>Service charge (₦)<input type="number" min="0" value={form.serviceCharge} onChange={set('serviceCharge')} /></label>
         </div>
+        {features.inspectionFees && (
+          <label>Inspection fee (₦, optional)
+            <input type="number" min="0" max={inspectionFees.maxAmount} value={form.inspectionFee} onChange={set('inspectionFee')} />
+            <span className="fine">
+              Charged when someone books a viewing, and held by us until it happens. You get it when the visitor enters your
+              check-in code at the property; they get it back if you decline or don’t show. Up to {naira(inspectionFees.maxAmount)}.
+            </span>
+          </label>
+        )}
         {form.otherCharges.map((c, i) => (
           <div className="row" key={i}>
             <label>Other charge<input value={c.label} onChange={(e) => setCharge(i, 'label', e.target.value)} required placeholder="e.g. Estate levy" /></label>

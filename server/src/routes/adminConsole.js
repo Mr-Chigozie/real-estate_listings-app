@@ -189,8 +189,8 @@ router.get('/payments', async (req, res) => {
   const [{ total }] = await query(`SELECT COUNT(*) AS total FROM payments p WHERE ${whereSql}`, params);
   const [summary] = await query(
     `SELECT
-       COALESCE(SUM(IF(status = 'success', amount, 0)), 0) AS revenue_all,
-       COALESCE(SUM(IF(status = 'success' AND paid_at >= NOW() - INTERVAL 30 DAY, amount, 0)), 0) AS revenue_30d,
+       COALESCE(SUM(IF(status = 'success' AND purpose <> 'inspection_fee', amount, 0)), 0) AS revenue_all,
+       COALESCE(SUM(IF(status = 'success' AND purpose <> 'inspection_fee' AND paid_at >= NOW() - INTERVAL 30 DAY, amount, 0)), 0) AS revenue_30d,
        COALESCE(SUM(IF(status = 'success' AND purpose = 'promotion', amount, 0)), 0) AS revenue_promotions,
        COALESCE(SUM(IF(status = 'success' AND purpose = 'subscription', amount, 0)), 0) AS revenue_subscriptions,
        SUM(status = 'pending') AS pending_count,

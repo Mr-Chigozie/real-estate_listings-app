@@ -94,6 +94,22 @@ export default function AdminPayments() {
                 </tbody>
               </table>
 
+              <h3>Inspection fees</h3>
+              <div className="admin-grid three">
+                <Field label="Highest fee an advertiser can set (₦)">
+                  <input type="number" min={500} max={200000} value={d.inspectionFees.maxAmount}
+                    onChange={(e) => set({ ...d, inspectionFees: { ...d.inspectionFees, maxAmount: num(e.target.value) } })} />
+                </Field>
+                <Field label="Platform share (%)" hint="Kept from each released fee. 0 means advertisers keep it all.">
+                  <input type="number" min={0} max={30} step="0.5" value={d.inspectionFees.platformPercent}
+                    onChange={(e) => set({ ...d, inspectionFees: { ...d.inspectionFees, platformPercent: num(e.target.value) } })} />
+                </Field>
+                <Field label="Auto-release after (hours)" hint="After the advertiser marks a viewing done, unless the visitor disputes.">
+                  <input type="number" min={12} max={168} value={d.inspectionFees.autoReleaseHours}
+                    onChange={(e) => set({ ...d, inspectionFees: { ...d.inspectionFees, autoReleaseHours: num(e.target.value) } })} />
+                </Field>
+              </div>
+
               <div className="row-between">
                 <h3>Subscription plans</h3>
                 <label className="inline-field">
@@ -134,6 +150,8 @@ export default function AdminPayments() {
         }}
       </SettingsCard>
 
+      <InspectionFeesAdmin />
+
       <section>
         <div className="row-between">
           <h2>Payment history</h2>
@@ -171,5 +189,100 @@ export default function AdminPayments() {
         {data && <Pager page={data.page} total={data.total} pageSize={data.pageSize} onPage={(page) => setFilters((f) => ({ ...f, page }))} />}
       </section>
     </>
+  );
+}
+
+// Inspection-fee escrow: money held, disputes to decide, payouts to send.
+function InspectionFeesAdmin() {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const load = useCallback(() => api('/admin/inspection-fees').then(setData).catch((e) => setError(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+
+  async function post(path, body) {
+    setError('');
+    try {
+      await api(path, { method: 'POST', body });
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+  function resolve(d, decision) {
+    const note = window.prompt(decision === 'release' ? 'Why release it to the advertiser? (shown to both)' : 'Why refund the visitor? (shown to both)');
+    if (note) post(`/admin/inspection-fees/${d.inspection_id}/resolve`, { decision, note });
+  }
+  function paid(p) {
+    const reference = window.prompt(`Bank transfer reference for ${naira(p.amount)} to ${p.account_name}:`);
+    if (reference) post(`/admin/payouts/${p.id}`, { status: 'paid', reference });
+  }
+  function reject(p) {
+    const note = window.prompt('Why is this payout rejected? (shown to the advertiser; the amount goes back to their balance)');
+    if (note) post(`/admin/payouts/${p.id}`, { status: 'rejected', note });
+  }
+
+  if (!data) return error ? <ErrorText error={error} /> : <Loading />;
+  const s = data.summary;
+  return (
+    <section className="card pad">
+      <h2>Inspection fees</h2>
+      <div className="stat-grid wide">
+        <div><strong>{naira(s.held)}</strong><span>Held now</span></div>
+        <div><strong>{naira(s.disputed)}</strong><span>In dispute</span></div>
+        <div><strong>{naira(s.released)}</strong><span>Released to advertisers</span></div>
+        <div><strong>{naira(s.refunded)}</strong><span>Refunded to visitors</span></div>
+        <div><strong>{naira(s.platform_earned)}</strong><span>Platform share earned</span></div>
+        <div><strong>{naira(s.payouts_requested)}</strong><span>Payouts waiting</span></div>
+      </div>
+      <ErrorText error={error} />
+
+      <h3>Disputes ({data.disputes.length})</h3>
+      {data.disputes.length === 0 ? <Empty>No disputes.</Empty> : (
+        <table className="table">
+          <thead><tr><th>Viewing</th><th>Visitor says</th><th>Advertiser</th><th /></tr></thead>
+          <tbody>
+            {data.disputes.map((d) => (
+              <tr key={d.inspection_id}>
+                <td>
+                  <Link to={`/listings/${d.listing_id}`}>{d.listing_title}</Link>
+                  <div className="fine">{formatDate(d.preferred_date)} · {d.mode === 'video' ? 'video tour' : 'in person'} · {naira(d.amount)}</div>
+                  <div className="fine">Marked <Status value={d.inspection_status} /> by the advertiser</div>
+                </td>
+                <td>{d.visitor_name}<div className="fine prewrap">“{d.dispute_note}”</div></td>
+                <td><Link to={`/agents/${d.advertiser_id}`}>{d.advertiser_name}</Link>{d.advertiser_note && <div className="fine">“{d.advertiser_note}”</div>}</td>
+                <td className="actions">
+                  <button className="btn btn-sm" onClick={() => resolve(d, 'refund')}>Refund visitor</button>
+                  <button className="btn btn-sm btn-primary" onClick={() => resolve(d, 'release')}>Pay advertiser</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <h3>Payout requests ({data.payouts.length})</h3>
+      {data.payouts.length === 0 ? <Empty>No payouts waiting.</Empty> : (
+        <table className="table">
+          <thead><tr><th>Advertiser</th><th>Amount</th><th>Bank account</th><th /></tr></thead>
+          <tbody>
+            {data.payouts.map((p) => (
+              <tr key={p.id}>
+                <td>{p.user_name}<div className="fine">{p.user_email}</div><Status value={p.identity_status} /></td>
+                <td>{naira(p.amount)}<div className="fine">requested {formatDate(p.created_at)}</div></td>
+                <td>{p.bank_name}<div className="fine">{p.account_number} · {p.account_name}</div></td>
+                <td className="actions">
+                  <button className="btn btn-sm btn-primary" onClick={() => paid(p)}>Mark paid</button>
+                  <button className="btn btn-sm" onClick={() => reject(p)}>Reject</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <p className="fine">
+        Send the money by bank transfer first, then mark it paid with the transfer reference. Check the account name matches
+        the advertiser’s verified ID.
+      </p>
+    </section>
   );
 }

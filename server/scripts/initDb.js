@@ -28,7 +28,6 @@ const ADDED_COLUMNS = [
   ['users', 'suspended_reason', 'VARCHAR(255) NULL AFTER status'],
   ['users', 'suspended_at', 'DATETIME NULL AFTER suspended_reason'],
   ['users', 'sessions_revoked_at', 'DATETIME(3) NULL AFTER suspended_at'],
-  ['users', 'whatsapp', 'TINYINT(1) NOT NULL DEFAULT 1 AFTER phone'],
   ['listings', 'lat', 'DECIMAL(9,6) NULL AFTER address'],
   ['listings', 'lng', 'DECIMAL(9,6) NULL AFTER lat'],
   ['listing_images', 'hash', 'CHAR(64) NULL AFTER position'],
@@ -43,6 +42,11 @@ const ADDED_COLUMNS = [
   ['users', 'response_rate', 'DECIMAL(4,3) NULL AFTER response_minutes'],
   ['users', 'search_penalty', 'TINYINT(1) NOT NULL DEFAULT 0 AFTER response_rate'],
   ['inspections', 'mode', "ENUM('in_person','video') NOT NULL DEFAULT 'in_person' AFTER preferred_time"],
+  ['listing_images', 'phash', 'BIGINT UNSIGNED NULL AFTER hash'],
+  ['listings', 'inspection_fee', 'INT UNSIGNED NOT NULL DEFAULT 0 AFTER service_charge'],
+  ['messages', 'offer_id', 'INT UNSIGNED NULL AFTER body'],
+  ['payments', 'inspection_id', 'INT UNSIGNED NULL AFTER listing_id'],
+  ['inspection_fees', 'checkin_attempts', 'TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER checkin_code'],
 ];
 
 for (const [table, column, definition] of ADDED_COLUMNS) {
@@ -63,6 +67,8 @@ const CHANGED_COLUMNS = [
   ['users', 'password_changed_at', 'DATETIME(3) NULL', (c) => Number(c.DATETIME_PRECISION) >= 3],
   ['users', 'sessions_revoked_at', 'DATETIME(3) NULL', (c) => Number(c.DATETIME_PRECISION) >= 3],
   // New report reason: bait-and-switch.
+  // Inspection fees paid through the platform.
+  ['payments', 'purpose', "ENUM('promotion','subscription','inspection_fee') NOT NULL", (c) => c.COLUMN_TYPE.includes("'inspection_fee'")],
   ['reports', 'reason', "ENUM('fake_listing','already_taken','bait_and_switch','price_mismatch','upfront_payment_request','impersonation','agent_misconduct','other') NOT NULL", (c) => c.COLUMN_TYPE.includes("'bait_and_switch'")],
 ];
 

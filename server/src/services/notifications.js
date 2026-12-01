@@ -177,6 +177,41 @@ export const notifyReportResolved = fireAndForget(async (reportId) => {
   });
 });
 
+// Inspection fee released to the advertiser or refunded to the visitor: tell whoever gets the money.
+export const notifyInspectionFeeSettled = fireAndForget(async (inspectionId) => {
+  const [f] = await query(
+    `SELECT f.*, l.title FROM inspection_fees f JOIN inspections i ON i.id = f.inspection_id
+     JOIN listings l ON l.id = i.listing_id WHERE f.inspection_id = ?`,
+    [inspectionId],
+  );
+  if (!f || !['released', 'refunded'].includes(f.status)) return;
+  if (f.status === 'released') {
+    const payee = await getUser(f.payee_id);
+    await sendMail({
+      to: payee.email,
+      subject: `Inspection fee released: ${naira(f.amount - f.platform_fee)}`,
+      text: compose(payee.name, [
+        `The inspection fee for "${f.title}" has been added to your earnings.`,
+        `Amount: ${naira(f.amount - f.platform_fee)}${f.platform_fee ? ` (after the ${naira(f.platform_fee)} platform fee)` : ''}`,
+        `Reason: ${f.outcome}`,
+        '',
+        `Withdraw to your bank account: ${link('/dashboard?tab=earnings')}`,
+      ]),
+    });
+  } else {
+    const payer = await getUser(f.payer_id);
+    await sendMail({
+      to: payer.email,
+      subject: `Inspection fee refunded: ${naira(f.amount)}`,
+      text: compose(payer.name, [
+        `We've refunded the ${naira(f.amount)} inspection fee for "${f.title}".`,
+        `Reason: ${f.outcome}`,
+        'Card refunds usually reach your account within 3–10 working days.',
+      ]),
+    });
+  }
+});
+
 export const notifyPaymentReceived = fireAndForget(async (paymentId) => {
   const [payment] = await query(
     'SELECT p.*, l.title FROM payments p LEFT JOIN listings l ON l.id = p.listing_id WHERE p.id = ?',
@@ -184,7 +219,11 @@ export const notifyPaymentReceived = fireAndForget(async (paymentId) => {
   );
   const user = await getUser(payment.user_id);
   const days = getSettings().payments.subscriptionDays;
-  const item = payment.purpose === 'promotion' ? `featuring "${payment.title}"` : `the ${payment.plan} plan (${days} days)`;
+  const item = payment.purpose === 'promotion'
+    ? `featuring "${payment.title}"`
+    : payment.purpose === 'inspection_fee'
+      ? `the inspection fee for "${payment.title}". We hold it until your inspection happens and refund it if it doesn't`
+      : `the ${payment.plan} plan (${days} days)`;
   await sendMail({
     to: user.email,
     subject: `Payment received: ${naira(payment.amount)}`,

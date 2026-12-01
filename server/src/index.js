@@ -3,6 +3,7 @@ import app from './app.js';
 import { config } from './config.js';
 import { startAlertsJob } from './jobs/alerts.js';
 import { startFreshnessJob } from './jobs/freshness.js';
+import { startInspectionFeeJob } from './jobs/inspectionFees.js';
 import { startResponsivenessJob } from './jobs/responsiveness.js';
 import { loadSettings } from './services/settings.js';
 
@@ -13,4 +14,5 @@ app.listen(config.port, () => {
   startFreshnessJob();
   startAlertsJob();
   startResponsivenessJob();
+  startInspectionFeeJob();
 });

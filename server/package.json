@@ -11,7 +11,9 @@
     "db:seed": "node scripts/seed.js",
     "db:init:prod": "node --env-file=.env.production scripts/initDb.js",
     "db:seed:prod": "node --env-file=.env.production scripts/seed.js",
-    "vercel:env": "node scripts/pushVercelEnv.js"
+    "vercel:env": "node scripts/pushVercelEnv.js",
+    "photos:backfill": "node scripts/backfillPhotoHashes.js",
+    "photos:backfill:prod": "node --env-file=.env.production scripts/backfillPhotoHashes.js"
   },
   "dependencies": {
     "@vercel/functions": "^2.2.13",
@@ -24,6 +26,7 @@
     "mysql2": "^3.14.0",
     "nodemailer": "^10.4.1",
     "qrcode": "^1.5.4",
+    "sharp": "^0.34.5",
     "zod": "^4.6.7"
   }
 }

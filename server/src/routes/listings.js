@@ -12,7 +12,7 @@ import { assertNotOwnDuplicate, flagAddressDuplicates, flagPhotoDuplicates } fro
 import { diffColumns, logListingEvent } from '../services/listingEvents.js';
 import { deleteFile } from '../services/storage.js';
 import { PRICE_CHECK_REASON, findPriceAnomaly } from '../services/priceCheck.js';
-import { HttpError, moveInCost, parseId, parseJsonArray } from '../utils.js';
+import { HttpError, moveInCost, naira as formatNaira, parseId, parseJsonArray } from '../utils.js';
 
 const router = Router();
 
@@ -45,6 +45,8 @@ const listingSchema = z
     legalFee: naira.default(0),
     cautionDeposit: naira.default(0),
     serviceCharge: naira.default(0),
+    // Optional viewing fee, paid through the platform and held until the inspection happens.
+    inspectionFee: naira.default(0),
     otherCharges: z
       .array(z.object({ label: z.string().trim().min(2).max(60), amount: naira }))
       .max(10)
@@ -85,9 +87,17 @@ function toColumns(d) {
     legal_fee: d.legalFee,
     caution_deposit: d.cautionDeposit,
     service_charge: d.serviceCharge,
+    inspection_fee: d.inspectionFee,
     other_charges: JSON.stringify(d.otherCharges),
     title_document: d.titleDocument,
   };
+}
+
+function assertInspectionFee(data) {
+  if (!data.inspectionFee) return;
+  if (!getSettings().features.inspectionFees) throw new HttpError(400, 'Inspection fees are turned off at the moment. Set it to ₦0.');
+  const max = getSettings().payments.inspectionFees.maxAmount;
+  if (data.inspectionFee > max) throw new HttpError(400, `The inspection fee can be at most ${formatNaira(max)}`);
 }
 
 // Status a listing should have when nothing is holding it back.
@@ -262,7 +272,7 @@ router.get('/:id', authOptional, async (req, res) => {
     `SELECT l.*, (l.featured_until IS NOT NULL AND l.featured_until > NOW()) AS featured,
        (${publicWhere()}) AS is_public,
        u.name AS owner_name, u.business_name AS owner_business, u.role AS owner_role,
-       u.identity_status AS owner_identity, u.phone AS owner_phone, u.whatsapp AS owner_whatsapp,
+       u.identity_status AS owner_identity, u.phone AS owner_phone,
        u.created_at AS owner_since
      FROM listings l JOIN users u ON u.id = l.owner_id WHERE l.id = ?`,
     [id],
@@ -295,12 +305,11 @@ router.get('/:id', authOptional, async (req, res) => {
     identity: listing.owner_identity,
     since: listing.owner_since,
     phone: req.user ? listing.owner_phone : null,
-    whatsapp: req.user ? Boolean(listing.owner_whatsapp) : false,
     stats: await agentStats(listing.owner_id),
   };
 
   const {
-    authority_doc_file, owner_phone, owner_whatsapp, owner_name, owner_business, owner_role, owner_identity, owner_since,
+    authority_doc_file, owner_phone, owner_name, owner_business, owner_role, owner_identity, owner_since,
     is_public, ...rest
   } = listing;
 
@@ -335,6 +344,7 @@ router.get('/:id', authOptional, async (req, res) => {
 // ---------- Create / edit ----------
 router.post('/', requireRole('agent', 'landlord'), async (req, res) => {
   const data = listingSchema.parse(req.body);
+  assertInspectionFee(data);
   assertNoBlockedPhrases(data.title, data.description);
   const limit = await assertWithinPlanLimit(req.user.id);
   if (!limit.ok) {
@@ -362,6 +372,7 @@ router.put('/:id', requireAuth, async (req, res) => {
     throw new HttpError(409, 'This listing is under review and cannot be edited right now');
   }
   const data = listingSchema.parse(req.body);
+  assertInspectionFee(data);
   assertNoBlockedPhrases(data.title, data.description);
   const cols = toColumns(data);
   await assertNotOwnDuplicate({ ownerId: listing.owner_id, cols, excludeId: listing.id });
@@ -411,10 +422,12 @@ router.post('/:id/images', requireAuth, imageUpload.array('images', 8), async (r
   const maxPhotos = getSettings().listings.maxPhotos;
   if (Number(count) + files.length > maxPhotos) throw new HttpError(400, `A listing can have at most ${maxPhotos} photos`);
 
-  const values = files.map((f, i) => [listing.id, `/uploads/public/${f.filename}`, Number(count) + i, f.hash]);
-  await query('INSERT INTO listing_images (listing_id, url, position, hash) VALUES ?', [values]);
+  const values = files.map((f, i) => [listing.id, `/uploads/public/${f.filename}`, Number(count) + i, f.hash, f.phash ?? null]);
+  await query('INSERT INTO listing_images (listing_id, url, position, hash, phash) VALUES ?', [values]);
   await logListingEvent(listing.id, req.user.id, 'photos_added', { count: files.length });
-  await flagPhotoDuplicates({ listingId: listing.id, ownerId: listing.owner_id, hashes: files.map((f) => f.hash) });
+  await flagPhotoDuplicates({
+    listingId: listing.id, ownerId: listing.owner_id, hashes: files.map((f) => f.hash), phashes: files.map((f) => f.phash).filter(Boolean),
+  });
   const images = await query('SELECT id, url FROM listing_images WHERE listing_id = ? ORDER BY position, id', [listing.id]);
   res.json({ images });
 });

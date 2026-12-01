@@ -14,6 +14,7 @@ import ListingForm from './pages/ListingForm.jsx';
 import { ForgotPassword, Login, Register, ResetPassword } from './pages/AuthPages.jsx';
 import { Privacy, Terms } from './pages/Legal.jsx';
 import Messages from './pages/Messages.jsx';
+import OfferLetter from './pages/OfferLetter.jsx';
 import PaymentCallback from './pages/PaymentCallback.jsx';
 import Pricing from './pages/Pricing.jsx';
 import Welcome from './pages/Welcome.jsx';
@@ -147,6 +148,7 @@ export default function App() {
           <Route path="/messages" element={<RequireAuth><Messages /></RequireAuth>} />
           <Route path="/account" element={<RequireAuth><Account /></RequireAuth>} />
           <Route path="/payment/callback" element={<RequireAuth><PaymentCallback /></RequireAuth>} />
+          <Route path="/offers/:id/letter" element={<RequireAuth><OfferLetter /></RequireAuth>} />
           <Route path="/admin" element={<RequireAuth roles={['admin']}><AdminLayout /></RequireAuth>}>
             <Route index element={<Admin />} />
             <Route path="users" element={<AdminUsers />} />
@@ -159,8 +161,9 @@ export default function App() {
       </main>
       <footer className="site-footer">
         <div className="container">
-          <strong>Stay safe:</strong> never pay rent, fees or "inspection money" before you have inspected the property and
-          met the landlord or agent. Report anyone who asks.
+          <strong>Stay safe:</strong> never pay rent or fees before you have inspected the property and met the landlord or
+          agent. Only pay an inspection fee through {site.name}, where it’s held until your viewing happens. Report anyone who
+          asks you to pay any other way.
           <div className="fine">
             © {new Date().getFullYear()} {site.name}
             {site.supportEmail && <> · <a href={`mailto:${site.supportEmail}`}>{site.supportEmail}</a></>}

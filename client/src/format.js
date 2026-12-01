@@ -43,6 +43,16 @@ export const STATUS_LABELS = {
   open: 'Open',
   upheld: 'Upheld',
   dismissed: 'Dismissed',
+  // Offers
+  accepted: 'Accepted',
+  countered: 'Countered',
+  expired: 'Expired',
+  // Inspection fees and payouts
+  held: 'Held safely',
+  released: 'Released',
+  refunded: 'Refunded',
+  paid: 'Paid out',
+  unpaid: 'Not paid',
 };
 
 export const REPORT_REASONS = {
@@ -93,14 +103,6 @@ export const FURNISHING = { unfurnished: 'Unfurnished', semi_furnished: 'Semi-fu
 
 export const RENT_PERIODS = { year: 'Yearly rent', month: 'Monthly rent' };
 
-// WhatsApp "click to chat" link. Nigerian numbers are stored as 080… or +23480…;
-// wa.me needs the international form without "+" (23480…).
-export function whatsappLink(phone, text) {
-  let digits = String(phone || '').replace(/\D/g, '');
-  if (!digits) return null;
-  if (digits.startsWith('0')) digits = '234' + digits.slice(1);
-  return `https://wa.me/${digits}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
-}
 
 // Title documents a property can have. "Unverified" until a moderator has seen the document.
 export const TITLE_DOCUMENTS = {

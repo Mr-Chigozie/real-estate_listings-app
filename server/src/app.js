@@ -9,17 +9,21 @@ import { pool } from './db.js';
 import { runListingAlerts } from './jobs/alerts.js';
 import { runFreshnessSweep } from './jobs/freshness.js';
 import { runResponsivenessUpdate } from './jobs/responsiveness.js';
+import { runInspectionFeeSweep } from './services/inspectionFees.js';
 import { rateLimit } from './middleware/rateLimit.js';
 import { ensureFreshSettings } from './services/settings.js';
 import { readFile } from './services/storage.js';
 import adminRoutes from './routes/admin.js';
 import adminConsoleRoutes from './routes/adminConsole.js';
+import adminEscrowRoutes from './routes/adminEscrow.js';
 import agentRoutes from './routes/agents.js';
 import authRoutes from './routes/auth.js';
 import twoFactorRoutes from './routes/twoFactor.js';
 import inspectionRoutes from './routes/inspections.js';
 import listingRoutes from './routes/listings.js';
 import messageRoutes from './routes/messages.js';
+import inspectionFeeRoutes from './routes/inspectionFees.js';
+import offerRoutes from './routes/offers.js';
 import onboardingRoutes from './routes/onboarding.js';
 import paymentRoutes from './routes/payments.js';
 import reportRoutes from './routes/reports.js';
@@ -77,7 +81,8 @@ app.get('/api/cron/daily', async (req, res) => {
   const freshness = await runFreshnessSweep();
   const alerts = await runListingAlerts();
   const responsiveness = await runResponsivenessUpdate();
-  res.json({ freshness, alerts, responsiveness });
+  const inspectionFees = await runInspectionFeeSweep();
+  res.json({ freshness, alerts, responsiveness, inspectionFees });
 });
 
 // ---------- Rate limits (abuse protection) ----------
@@ -116,12 +121,15 @@ app.use('/api/listings', listingRoutes);
 app.use('/api/inspections', inspectionRoutes);
 app.use('/api/messages', messageRoutes);
 app.use('/api/onboarding', onboardingRoutes);
+app.use('/api/offers', offerRoutes);
+app.use('/api/inspection-fees', inspectionFeeRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/agents', agentRoutes);
 app.use('/api/transactions', transactionRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/admin', adminConsoleRoutes);
+app.use('/api/admin', adminEscrowRoutes);
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 

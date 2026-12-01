@@ -19,6 +19,8 @@ export const DEFAULT_SETTINGS = {
     alerts: true,
     promotions: true,
     subscriptions: true,
+    inspectionFees: true,
+    offers: true,
   },
   listings: {
     freshnessDays: 14,
@@ -29,6 +31,8 @@ export const DEFAULT_SETTINGS = {
   },
   payments: {
     subscriptionDays: 30,
+    // Inspection-fee escrow (see routes/inspectionFees.js).
+    inspectionFees: { maxAmount: 20000, platformPercent: 0, autoReleaseHours: 48 },
     promotions: {
       boost7: { label: 'Featured for 7 days', days: 7, amount: 2000, enabled: true },
       boost14: { label: 'Featured for 14 days', days: 14, amount: 5000, enabled: true },
@@ -81,6 +85,8 @@ export const SECTION_SCHEMAS = {
     alerts: z.boolean(),
     promotions: z.boolean(),
     subscriptions: z.boolean(),
+    inspectionFees: z.boolean(),
+    offers: z.boolean(),
   }),
   listings: z.object({
     freshnessDays: z.coerce.number().int().min(3).max(90),
@@ -93,6 +99,11 @@ export const SECTION_SCHEMAS = {
   }),
   payments: z.object({
     subscriptionDays: z.coerce.number().int().min(7).max(366),
+    inspectionFees: z.object({
+      maxAmount: z.coerce.number().int().min(500).max(200_000),
+      platformPercent: z.coerce.number().min(0).max(30),
+      autoReleaseHours: z.coerce.number().int().min(12).max(168),
+    }),
     promotions: z.object({ boost7: promotionPlan, boost14: promotionPlan, boost30: promotionPlan }),
     subscriptions: z.object({
       free: subscriptionPlan.extend({ amount: z.literal(0).default(0), enabled: z.literal(true).default(true) }),
@@ -163,11 +174,12 @@ export async function saveSection(section, value, adminId) {
 
 // Only what the browser needs; never anything secret.
 export function publicSettings() {
-  const { site, features, listings } = cache;
+  const { site, features, listings, payments } = cache;
   return {
     site,
     features,
     listings: { freshnessDays: listings.freshnessDays, freshnessReminderDays: listings.freshnessReminderDays, maxPhotos: listings.maxPhotos },
+    inspectionFees: { maxAmount: payments.inspectionFees.maxAmount, autoReleaseHours: payments.inspectionFees.autoReleaseHours },
   };
 }
 

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { query } from '../db.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
+import { markFeeHeld } from '../services/inspectionFees.js';
 import { extendPlan, publicWhere } from '../services/listings.js';
 import { notifyPaymentReceived } from '../services/notifications.js';
 import {
@@ -26,20 +27,26 @@ router.get('/plans', (_req, res) => {
   });
 });
 
-async function startPayment(req, res, { purpose, plan, amount, listingId = null }) {
+// Records a pending payment and returns where to send the payer: Paystack checkout, or (in mock
+// mode) straight to the callback page. Also used for inspection fees (routes/inspections.js).
+export async function createPayment({ userId, purpose, plan, amount, listingId = null, inspectionId = null }) {
   if (!paymentsLive && config.isProduction && !config.allowMockPayments) throw new HttpError(503, 'Payments are not configured');
   const reference = `9jl_${crypto.randomBytes(12).toString('hex')}`;
   await query(
-    'INSERT INTO payments (user_id, purpose, plan, listing_id, amount, reference, provider) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    [req.user.id, purpose, plan, listingId, amount, reference, paymentsLive ? 'paystack' : 'mock'],
+    'INSERT INTO payments (user_id, purpose, plan, listing_id, inspection_id, amount, reference, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    [userId, purpose, plan, listingId, inspectionId, amount, reference, paymentsLive ? 'paystack' : 'mock'],
   );
-  if (!paymentsLive) return res.status(201).json({ reference, mock: true });
+  if (!paymentsLive) return { reference, mock: true };
 
-  const [user] = await query('SELECT email FROM users WHERE id = ?', [req.user.id]);
+  const [user] = await query('SELECT email FROM users WHERE id = ?', [userId]);
   const authorizationUrl = await initializeTransaction({
     email: user.email, amount, reference, callbackUrl: `${config.clientUrl}/payment/callback`,
   });
-  res.status(201).json({ reference, authorizationUrl });
+  return { reference, authorizationUrl };
+}
+
+async function startPayment(req, res, options) {
+  res.status(201).json(await createPayment({ userId: req.user.id, ...options }));
 }
 
 const promotionSchema = z.object({
@@ -76,7 +83,9 @@ async function fulfil(payment) {
   ]);
   if (result.affectedRows !== 1) return;
 
-  if (payment.purpose === 'promotion') {
+  if (payment.purpose === 'inspection_fee') {
+    await markFeeHeld(payment.inspection_id, payment.id);
+  } else if (payment.purpose === 'promotion') {
     await query(
       `UPDATE listings SET featured_until = DATE_ADD(GREATEST(COALESCE(featured_until, NOW()), NOW()), INTERVAL ? DAY)
        WHERE id = ?`,

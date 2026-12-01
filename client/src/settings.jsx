@@ -11,8 +11,9 @@ const FALLBACK = {
     announcement: { enabled: false, text: '', tone: 'info' },
     maintenance: { enabled: false, message: '' },
   },
-  features: { registrations: true, onboarding: true, reviews: true, alerts: true, promotions: true, subscriptions: true },
+  features: { registrations: true, onboarding: true, reviews: true, alerts: true, promotions: true, subscriptions: true, inspectionFees: true, offers: true },
   listings: { freshnessDays: 14, freshnessReminderDays: 3, maxPhotos: 12 },
+  inspectionFees: { maxAmount: 20000, autoReleaseHours: 48 },
 };
 
 const SettingsContext = createContext({ settings: FALLBACK, refresh: () => {} });

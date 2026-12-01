@@ -1,4 +1,5 @@
 import { query } from '../db.js';
+import { SIMILAR_BITS } from './photoHash.js';
 import { HttpError } from '../utils.js';
 
 // Statuses where a listing still "occupies" its address: an advertiser can't post it again.
@@ -68,15 +69,31 @@ export async function flagAddressDuplicates({ listingId, ownerId, cols }) {
 }
 
 // The exact same photo file appears on another advertiser's listing: a common sign of stolen photos.
-export async function flagPhotoDuplicates({ listingId, ownerId, hashes }) {
-  if (!hashes.length) return;
+// Same photo on another advertiser's listing: an identical file (SHA-256), or a visually matching
+// one (perceptual hash within SIMILAR_BITS), which catches resized, re-saved or screenshotted copies.
+export async function flagPhotoDuplicates({ listingId, ownerId, hashes, phashes = [] }) {
+  if (!hashes.length && !phashes.length) return;
   try {
-    const rows = await query(
-      `SELECT DISTINCT i.listing_id FROM listing_images i JOIN listings l ON l.id = i.listing_id
-       WHERE i.hash IN (?) AND i.listing_id <> ? AND l.owner_id <> ?`,
-      [hashes, listingId, ownerId],
-    );
-    for (const r of rows) await flag(listingId, r.listing_id, 'same_photo');
+    const matches = new Set();
+    if (hashes.length) {
+      const rows = await query(
+        `SELECT DISTINCT i.listing_id FROM listing_images i JOIN listings l ON l.id = i.listing_id
+         WHERE i.hash IN (?) AND i.listing_id <> ? AND l.owner_id <> ?`,
+        [hashes, listingId, ownerId],
+      );
+      for (const r of rows) matches.add(r.listing_id);
+    }
+    for (const phash of phashes) {
+      // CAST keeps all 64 bits exact (a plain string would be compared as a floating-point number).
+      const rows = await query(
+        `SELECT DISTINCT i.listing_id FROM listing_images i JOIN listings l ON l.id = i.listing_id
+         WHERE i.phash IS NOT NULL AND i.listing_id <> ? AND l.owner_id <> ?
+           AND BIT_COUNT(i.phash ^ CAST(? AS UNSIGNED)) <= ?`,
+        [listingId, ownerId, phash, SIMILAR_BITS],
+      );
+      for (const r of rows) matches.add(r.listing_id);
+    }
+    for (const other of matches) await flag(listingId, other, 'same_photo');
   } catch (err) {
     console.error('[duplicates] photo check failed', err.message);
   }

@@ -143,7 +143,7 @@ export default function Admin() {
       {queue.duplicates.length === 0 ? <Empty>None.</Empty> : queue.duplicates.map((d) => (
         <article key={d.id} className="card pad">
           <p>
-            <strong>{d.reason === 'same_photo' ? 'Same photo used on both listings' : 'Same address listed by different advertisers'}</strong>
+            <strong>{d.reason === 'same_photo' ? 'Same photo (or an edited copy) used on both listings' : 'Same address listed by different advertisers'}</strong>
             <span className="fine"> · flagged {formatDate(d.created_at)}</span>
           </p>
           <div className="dup-pair">

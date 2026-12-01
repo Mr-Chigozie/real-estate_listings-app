@@ -11,6 +11,8 @@ const FEATURES = [
   ['alerts', 'Email alerts for new matches', 'Daily emails to renters and buyers who opted in during onboarding.'],
   ['promotions', 'Featured listings (paid)', 'Advertisers can pay to feature a listing. Prices are under Payments.'],
   ['subscriptions', 'Paid plans', 'Pro and Agency subscriptions. The Free plan is always available.'],
+  ['inspectionFees', 'Inspection fees (held in escrow)', 'Advertisers can charge a viewing fee that we hold until the viewing happens. Rules are under Payments.'],
+  ['offers', 'Offers in chat', 'Renters and buyers can send formal offers that the advertiser accepts, counters or declines.'],
 ];
 
 const SUGGESTED_PHRASES = [

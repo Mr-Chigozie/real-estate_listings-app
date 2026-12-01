@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import multer from 'multer';
 import { config } from './config.js';
 import { background } from './services/background.js';
+import { perceptualHash } from './services/photoHash.js';
 import { deleteFile, saveFile } from './services/storage.js';
 import { HttpError } from './utils.js';
 
@@ -26,6 +27,7 @@ function makeUpload(visibility, types, maxFiles) {
     const files = req.file ? [req.file] : req.files || [];
     for (const file of files) {
       file.hash = crypto.createHash('sha256').update(file.buffer).digest('hex');
+      if (file.mimetype.startsWith('image/')) file.phash = await perceptualHash(file.buffer);
       file.filename = await saveFile({ buffer: file.buffer, mime: file.mimetype, ext: types[file.mimetype], visibility });
       file.buffer = null;
     }

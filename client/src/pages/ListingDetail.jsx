@@ -10,14 +10,14 @@ import { ReportForm } from '../components/ReportForm.jsx';
 import { TrustBadges } from '../components/TrustBadges.jsx';
 import { ErrorText, Loading, Modal, Status } from '../components/ui.jsx';
 import {
-  FURNISHING, LISTING_TYPES, PERIOD_SUFFIX, PROPERTY_TYPES, TITLE_DOCUMENTS, formatDate, naira, plural, replyTimeLabel, whatsappLink,
+  FURNISHING, LISTING_TYPES, PERIOD_SUFFIX, PROPERTY_TYPES, TITLE_DOCUMENTS, formatDate, naira, plural, replyTimeLabel,
 } from '../format.js';
 import { SaveButton } from '../saved.jsx';
 
 export default function ListingDetail() {
   const { id } = useParams();
   const { user } = useAuth();
-  const { site } = useSettings();
+  const { site, features } = useSettings();
   const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -37,6 +37,7 @@ export default function ListingDetail() {
   if (error) return <ErrorText error={error} />;
   if (!data) return <Loading />;
   const { listing: l, owner, myInspection, isOwner } = data;
+  const fee = features.inspectionFees ? Number(l.inspection_fee || 0) : 0;
 
   return (
     <div className="detail">
@@ -157,13 +158,6 @@ export default function ListingDetail() {
             </div>
           ) : (
             <div className="stack">
-              {owner.phone && owner.whatsapp && (
-                <a className="btn btn-whatsapp" target="_blank" rel="noopener noreferrer"
-                  href={whatsappLink(owner.phone, `Hello, I'm interested in your listing "${l.title}" on ${site.name}: ${window.location.href}`)}>
-                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.7.3-.2.3-.9.9-.9 2.2s1 2.6 1.1 2.7c.1.2 1.9 2.9 4.6 4.1 1.7.7 2.4.8 3.2.7.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3z"/></svg>
-                  Chat on WhatsApp
-                </a>
-              )}
               {owner.phone && <a className="btn" href={`tel:${owner.phone}`}>Call {owner.phone}</a>}
               <button className="btn btn-primary" onClick={() => requireLogin('message')}>Message advertiser</button>
               {myInspection && ['requested', 'confirmed'].includes(myInspection.status) ? (
@@ -171,9 +165,22 @@ export default function ListingDetail() {
                   Inspection <Status value={myInspection.status} /> for {formatDate(myInspection.preferred_date)} ({myInspection.preferred_time})
                 </div>
               ) : (
-                <button className="btn" onClick={() => requireLogin('inspect')}>Request an inspection</button>
+                <button className="btn" onClick={() => requireLogin('inspect')}>
+                  Request an inspection{fee > 0 ? ` · ${naira(fee)} fee` : ''}
+                </button>
               )}
-              {!user && <p className="fine">Sign in to see the phone number, chat on WhatsApp and contact the advertiser.</p>}
+              {fee > 0 && (
+                <p className="fine">
+                  🔒 The {naira(fee)} inspection fee is held by {site.name} and only released once your viewing happens.
+                  It’s refunded if the advertiser declines or doesn’t show.
+                </p>
+              )}
+              {features.offers && (
+                <button className="btn" onClick={() => (user ? navigate(`/messages?listing=${l.id}&with=${owner.id}&offer=1`) : requireLogin('message'))}>
+                  Make an offer
+                </button>
+              )}
+              {!user && <p className="fine">Sign in to see the phone number and chat with the advertiser.</p>}
             </div>
           )}
         </div>
@@ -184,6 +191,7 @@ export default function ListingDetail() {
             <li>Inspect the property in person.</li>
             <li>Meet the landlord or see the agent's written mandate.</li>
             <li>Pay only into accounts named on your tenancy or sale agreement.</li>
+            <li>Only pay an inspection fee through {site.name}, where it’s held until your viewing happens. Never pay one to a personal account.</li>
           </ul>
           {!isOwner && (
             <button className="btn btn-link danger" onClick={() => requireLogin('report')}>Report this listing</button>
@@ -198,7 +206,7 @@ export default function ListingDetail() {
       )}
       {modal === 'inspect' && (
         <Modal title="Request an inspection" onClose={() => setModal(null)}>
-          <InspectionForm listingId={l.id} onDone={() => { setModal(null); load(); }} />
+          <InspectionForm listingId={l.id} fee={fee} onDone={() => { setModal(null); load(); }} />
         </Modal>
       )}
       {modal === 'report' && (
@@ -237,7 +245,7 @@ function MessageForm({ listingId, ownerId, onDone }) {
   );
 }
 
-function InspectionForm({ listingId, onDone }) {
+function InspectionForm({ listingId, fee, onDone }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const today = new Date().toISOString().slice(0, 10);
@@ -247,10 +255,15 @@ function InspectionForm({ listingId, onDone }) {
     setBusy(true);
     const f = new FormData(e.currentTarget);
     try {
-      await api('/inspections', {
+      const res = await api('/inspections', {
         method: 'POST',
         body: { listingId, preferredDate: f.get('date'), preferredTime: f.get('time'), mode: f.get('mode'), message: f.get('message') },
       });
+      // With an inspection fee, pay first; the advertiser sees the request once it's paid.
+      if (res.payment) {
+        window.location.href = res.payment.authorizationUrl || `/payment/callback?reference=${encodeURIComponent(res.payment.reference)}`;
+        return;
+      }
       onDone();
     } catch (err) {
       setError(err.message);
@@ -275,9 +288,16 @@ function InspectionForm({ listingId, onDone }) {
         </select>
       </label>
       <label>Note to advertiser (optional)<textarea name="message" rows={3} maxLength={1000} /></label>
-      <p className="fine">You should not be asked to pay an "inspection fee" to a personal account.</p>
+      {fee > 0 ? (
+        <p className="notice">
+          🔒 You’ll pay the <strong>{naira(fee)}</strong> inspection fee next. We hold it until the viewing happens: at the
+          property, the advertiser gives you a check-in code to enter here. If they decline or don’t turn up, you get it back.
+        </p>
+      ) : (
+        <p className="fine">You should not be asked to pay an “inspection fee” to a personal account.</p>
+      )}
       <ErrorText error={error} />
-      <button className="btn btn-primary" disabled={busy}>Send request</button>
+      <button className="btn btn-primary" disabled={busy}>{fee > 0 ? `Pay ${naira(fee)} & send request` : 'Send request'}</button>
     </form>
   );
 }
