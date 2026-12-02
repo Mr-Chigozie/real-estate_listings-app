@@ -53,6 +53,7 @@ export const STATUS_LABELS = {
   refunded: 'Refunded',
   paid: 'Paid out',
   unpaid: 'Not paid',
+  handed_over: 'Keys handed over',
 };
 
 export const REPORT_REASONS = {

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { query } from '../db.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
+import { markDealHeld } from '../services/deals.js';
 import { markFeeHeld } from '../services/inspectionFees.js';
 import { extendPlan, publicWhere } from '../services/listings.js';
 import { notifyPaymentReceived } from '../services/notifications.js';
@@ -29,12 +30,12 @@ router.get('/plans', (_req, res) => {
 
 // Records a pending payment and returns where to send the payer: Paystack checkout, or (in mock
 // mode) straight to the callback page. Also used for inspection fees (routes/inspections.js).
-export async function createPayment({ userId, purpose, plan, amount, listingId = null, inspectionId = null }) {
+export async function createPayment({ userId, purpose, plan, amount, listingId = null, inspectionId = null, dealId = null }) {
   if (!paymentsLive && config.isProduction && !config.allowMockPayments) throw new HttpError(503, 'Payments are not configured');
   const reference = `9jl_${crypto.randomBytes(12).toString('hex')}`;
   await query(
-    'INSERT INTO payments (user_id, purpose, plan, listing_id, inspection_id, amount, reference, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    [userId, purpose, plan, listingId, inspectionId, amount, reference, paymentsLive ? 'paystack' : 'mock'],
+    'INSERT INTO payments (user_id, purpose, plan, listing_id, inspection_id, deal_id, amount, reference, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [userId, purpose, plan, listingId, inspectionId, dealId, amount, reference, paymentsLive ? 'paystack' : 'mock'],
   );
   if (!paymentsLive) return { reference, mock: true };
 
@@ -85,6 +86,8 @@ async function fulfil(payment) {
 
   if (payment.purpose === 'inspection_fee') {
     await markFeeHeld(payment.inspection_id, payment.id);
+  } else if (payment.purpose === 'deal') {
+    await markDealHeld(payment.deal_id, payment.id);
   } else if (payment.purpose === 'promotion') {
     await query(
       `UPDATE listings SET featured_until = DATE_ADD(GREATEST(COALESCE(featured_until, NOW()), NOW()), INTERVAL ? DAY)
@@ -94,7 +97,7 @@ async function fulfil(payment) {
   } else {
     await extendPlan(payment.user_id, payment.plan, getSettings().payments.subscriptionDays);
   }
-  notifyPaymentReceived(payment.id);
+  if (payment.purpose !== 'deal') notifyPaymentReceived(payment.id);
 }
 
 router.post('/verify/:reference', requireAuth, async (req, res) => {
@@ -109,7 +112,7 @@ router.post('/verify/:reference', requireAuth, async (req, res) => {
       : await verifyTransaction(payment.reference, Number(payment.amount));
     if (ok) await fulfil(payment);
   }
-  const [updated] = await query('SELECT reference, purpose, plan, amount, status FROM payments WHERE id = ?', [payment.id]);
+  const [updated] = await query('SELECT reference, purpose, plan, amount, status, deal_id FROM payments WHERE id = ?', [payment.id]);
   res.json({ payment: updated });
 });
 

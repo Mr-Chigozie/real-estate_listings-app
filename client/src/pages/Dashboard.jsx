@@ -13,8 +13,8 @@ export default function Dashboard() {
   const { user, isAdvertiser } = useAuth();
   const [params, setParams] = useSearchParams();
   const tabs = isAdvertiser
-    ? [['listings', 'My listings'], ['inspections', 'Inspections'], ['deals', 'Deals'], ['earnings', 'Earnings'], ['billing', 'Billing'], ['saved', 'Saved'], ['reports', 'My reports']]
-    : [['saved', 'Saved'], ['inspections', 'Inspections'], ['deals', 'Deals'], ['reports', 'My reports']];
+    ? [['listings', 'My listings'], ['inspections', 'Inspections'], ['deals', 'Deals'], ['deals-escrow', 'Secure payments'], ['earnings', 'Earnings'], ['billing', 'Billing'], ['saved', 'Saved'], ['reports', 'My reports']]
+    : [['saved', 'Saved'], ['inspections', 'Inspections'], ['deals-escrow', 'Secure payments'], ['deals', 'Deals'], ['reports', 'My reports']];
   const tab = tabs.some(([k]) => k === params.get('tab')) ? params.get('tab') : tabs[0][0];
 
   return (
@@ -40,6 +40,7 @@ export default function Dashboard() {
       {tab === 'deals' && <Deals />}
       {tab === 'billing' && <Billing />}
       {tab === 'earnings' && <Earnings />}
+      {tab === 'deals-escrow' && <SecurePayments />}
       {tab === 'reports' && <MyReports />}
       {tab === 'saved' && <SavedListings />}
     </>
@@ -352,7 +353,7 @@ function Earnings() {
   }
 
   if (!data) return error ? <ErrorText error={error} /> : <Loading />;
-  const { balance, fees, payouts } = data;
+  const { balance, fees, deals = [], payouts } = data;
   return (
     <>
       <div className="stat-grid wide">
@@ -408,6 +409,25 @@ function Earnings() {
       )}
 
       <section>
+        <h2>Secure payments received</h2>
+        {deals.length === 0 ? <Empty>No secure payments yet.</Empty> : (
+          <table className="table">
+            <thead><tr><th>Property</th><th>Tenant</th><th>Amount</th><th>Status</th></tr></thead>
+            <tbody>
+              {deals.map((d) => (
+                <tr key={d.id}>
+                  <td><Link to={`/deals/${d.id}/receipt`}>{d.listing_title}</Link><div className="fine">{d.reference}</div></td>
+                  <td>{d.tenant_name}</td>
+                  <td>{naira(d.amount - d.commission)}{d.commission > 0 && <div className="fine">after {naira(d.commission)} commission</div>}</td>
+                  <td><Status value={d.status} />{d.outcome && <div className="fine">{d.outcome}</div>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <section>
         <h2>Inspection fees</h2>
         {fees.length === 0 ? <Empty>No inspection fees yet.</Empty> : (
           <table className="table">
@@ -425,6 +445,111 @@ function Earnings() {
           </table>
         )}
       </section>
+    </>
+  );
+}
+
+// Deal escrow: tenants confirm moving in; advertisers confirm the handover. Money moves only then.
+function SecurePayments() {
+  const { dealEscrow } = useSettings();
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => api('/deals/mine').then(setData).catch((e) => setError(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+
+  async function act(id, action, body, confirmText) {
+    if (confirmText && !window.confirm(confirmText)) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/deals/${id}/${action}`, { method: 'POST', body });
+      load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function raise(id) {
+    const note = window.prompt('What’s the problem? The money stays held while our team looks into it.');
+    if (note) act(id, 'dispute', { note });
+  }
+
+  if (!data) return error ? <ErrorText error={error} /> : <Loading />;
+  const live = (d) => ['held', 'handed_over'].includes(d.status);
+  const row = (d, side) => (
+    <tr key={d.id}>
+      <td>
+        <Link to={`/listings/${d.listing_id}`}>{d.listing_title}</Link>
+        <div className="fine">{d.reference} · {side === 'paying' ? 'to' : 'from'} {d.other_name}</div>
+        {d.move_in_date && <div className="fine">Move-in {formatDate(d.move_in_date)}</div>}
+      </td>
+      <td>{naira(d.amount)}</td>
+      <td>
+        <Status value={d.status === 'pending' ? 'unpaid' : d.status} />
+        {d.status === 'held' && <div className="fine">{side === 'paying' ? 'Held safely. Waiting for the handover.' : 'Held. Hand over the keys, then confirm here.'}</div>}
+        {d.status === 'handed_over' && (
+          <div className="fine">
+            {side === 'paying'
+              ? `Confirm you’ve moved in, or raise a problem. Released to the advertiser on ${formatDate(d.release_after)} if you don’t.`
+              : `Waiting for the tenant to confirm. Released automatically on ${formatDate(d.release_after)} if no problem is raised.`}
+          </div>
+        )}
+        {d.status === 'disputed' && <div className="fine">Problem raised: “{d.dispute_note}”. Our team is reviewing it.</div>}
+        {d.outcome && ['released', 'refunded'].includes(d.status) && <div className="fine">{d.outcome}</div>}
+      </td>
+      <td className="actions">
+        {d.status !== 'pending' && <Link className="btn btn-sm" to={`/deals/${d.id}/receipt`}>Receipt</Link>}
+        {side === 'paying' && live(d) && (
+          <button className="btn btn-sm btn-primary" disabled={busy}
+            onClick={() => act(d.id, 'confirm', undefined, d.status === 'handed_over'
+              ? `Confirm you’ve moved in? This releases ${naira(d.amount)} to the advertiser.`
+              : 'Confirm you’ve moved in? The money is released once the advertiser also confirms the handover.')}>
+            I’ve moved in
+          </button>
+        )}
+        {side === 'receiving' && d.status === 'held' && (
+          <button className="btn btn-sm btn-primary" disabled={busy}
+            onClick={() => act(d.id, 'handover', undefined, 'Confirm you’ve handed over the keys? The tenant then has a few days to confirm or raise a problem.')}>
+            Keys handed over
+          </button>
+        )}
+        {d.status === 'held' && (
+          <button className="btn btn-sm" disabled={busy}
+            onClick={() => act(d.id, 'cancel', undefined, `Call off this deal? The tenant gets ${naira(d.amount)} back (the processing charge isn’t refundable).`)}>
+            Cancel deal
+          </button>
+        )}
+        {live(d) && <button className="btn btn-sm btn-link danger" disabled={busy} onClick={() => raise(d.id)}>Raise a problem</button>}
+      </td>
+    </tr>
+  );
+  const table = (rows, side) => (
+    <table className="table">
+      <thead><tr><th>Property</th><th>Amount</th><th>Status</th><th /></tr></thead>
+      <tbody>{rows.map((d) => row(d, side))}</tbody>
+    </table>
+  );
+
+  return (
+    <>
+      <p className="fine">
+        Rent, deposit and fees paid through us are held until both sides confirm the handover. After the advertiser confirms,
+        the tenant has {dealEscrow.autoReleaseDays} days to confirm or raise a problem. If the handover hasn’t happened within
+        {' '}{dealEscrow.handoverGraceDays} days of the agreed move-in date, the tenant is refunded.
+      </p>
+      <ErrorText error={error} />
+      <section>
+        <h2>Payments I made</h2>
+        {data.paying.length === 0 ? <Empty>None yet. When your offer on a rental is accepted, you can pay securely from the offer.</Empty> : table(data.paying, 'paying')}
+      </section>
+      {data.receiving.length > 0 && (
+        <section>
+          <h2>Payments for my listings</h2>
+          {table(data.receiving, 'receiving')}
+        </section>
+      )}
     </>
   );
 }

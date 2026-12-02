@@ -3,12 +3,16 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { ErrorText, Loading } from '../components/ui.jsx';
 import { LISTING_TYPES, PERIOD_SUFFIX, PROPERTY_TYPES, TITLE_DOCUMENTS, formatDate, naira } from '../format.js';
+import { useAuth } from '../auth.jsx';
+import { startDealPayment } from '../deals.js';
 import { useSettings } from '../settings.jsx';
 
 // Printable record of an accepted offer. Fees come from the snapshot taken at acceptance.
 export default function OfferLetter() {
   const { id } = useParams();
-  const { site } = useSettings();
+  const { site, features } = useSettings();
+  const { user } = useAuth();
+  const [paying, setPaying] = useState(false);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
 
@@ -30,6 +34,7 @@ export default function OfferLetter() {
   }
 
   const period = PERIOD_SUFFIX[offer.terms.pricePeriod] || '';
+  const canPay = features.dealEscrow && listing.listing_type === 'rent' && user?.id === client.id;
   const isRent = listing.listing_type === 'rent';
   const ownerLabel = owner.role === 'landlord' ? 'Landlord' : 'Agent';
 
@@ -37,8 +42,22 @@ export default function OfferLetter() {
     <div className="letter-page">
       <div className="letter-actions no-print">
         <Link to={`/messages?listing=${listing.id}&with=${owner.id}`}>← Back to the conversation</Link>
-        <button className="btn btn-primary" onClick={() => window.print()}>Print or save as PDF</button>
+        <div className="actions">
+          {canPay && (
+            <button className="btn btn-primary" disabled={paying}
+              onClick={() => { setPaying(true); startDealPayment(offer.id).catch((e) => { setError(e.message); setPaying(false); }); }}>
+              🔒 Pay securely through {site.name}
+            </button>
+          )}
+          <button className="btn" onClick={() => window.print()}>Print or save as PDF</button>
+        </div>
       </div>
+      {canPay && (
+        <p className="notice no-print">
+          Pay the {naira(offer.terms.total)} through {site.name} and we hold it until you’ve moved in. The {listing.listing_type === 'rent' ? 'landlord or agent' : 'seller'} only
+          gets it once you confirm the handover. If it doesn’t happen, you’re refunded.
+        </p>
+      )}
 
       <article className="letter">
         <header className="letter-head">

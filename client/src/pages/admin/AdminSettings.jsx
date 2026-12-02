@@ -13,6 +13,7 @@ const FEATURES = [
   ['subscriptions', 'Paid plans', 'Pro and Agency subscriptions. The Free plan is always available.'],
   ['inspectionFees', 'Inspection fees (held in escrow)', 'Advertisers can charge a viewing fee that we hold until the viewing happens. Rules are under Payments.'],
   ['offers', 'Offers in chat', 'Renters and buyers can send formal offers that the advertiser accepts, counters or declines.'],
+  ['dealEscrow', 'Secure payments (deal escrow)', 'Tenants pay the agreed move-in money through us; we hold it until both sides confirm the handover. Rules are under Payments.'],
 ];
 
 const SUGGESTED_PHRASES = [

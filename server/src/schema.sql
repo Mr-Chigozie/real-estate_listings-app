@@ -248,10 +248,11 @@ CREATE TABLE IF NOT EXISTS onboarding (
 CREATE TABLE IF NOT EXISTS payments (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   user_id INT UNSIGNED NOT NULL,
-  purpose ENUM('promotion','subscription','inspection_fee') NOT NULL,
+  purpose ENUM('promotion','subscription','inspection_fee','deal') NOT NULL,
   plan VARCHAR(30) NOT NULL,
   listing_id INT UNSIGNED NULL,
   inspection_id INT UNSIGNED NULL,
+  deal_id INT UNSIGNED NULL,
   amount BIGINT UNSIGNED NOT NULL,
   reference VARCHAR(64) NOT NULL UNIQUE,
   provider ENUM('paystack','mock') NOT NULL,
@@ -396,4 +397,43 @@ CREATE TABLE IF NOT EXISTS offers (
   CONSTRAINT fk_offer_client FOREIGN KEY (client_id) REFERENCES users(id),
   CONSTRAINT fk_offer_owner FOREIGN KEY (owner_id) REFERENCES users(id),
   CONSTRAINT fk_offer_parent FOREIGN KEY (parent_id) REFERENCES offers(id)
+);
+
+-- Deal escrow: a tenant pays the move-in money for an accepted offer through the platform. We hold it
+-- until both sides confirm the handover (or the tenant stays silent for the review window), then it
+-- goes to the advertiser's earnings. Refunded if the deal is cancelled or the handover never happens.
+CREATE TABLE IF NOT EXISTS deals (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  reference VARCHAR(20) NOT NULL UNIQUE,
+  offer_id INT UNSIGNED NOT NULL UNIQUE,
+  listing_id INT UNSIGNED NOT NULL,
+  payer_id INT UNSIGNED NOT NULL,
+  payee_id INT UNSIGNED NOT NULL,
+  -- What the tenant agreed to pay (the offer's locked move-in total), itemised in `items`.
+  amount BIGINT UNSIGNED NOT NULL,
+  items TEXT NOT NULL,
+  -- Card/transfer processing charge, paid by the tenant on top of the amount (not refundable).
+  processing_fee INT UNSIGNED NOT NULL DEFAULT 0,
+  -- Platform commission kept on release (0 by default; set in Admin → Payments).
+  commission INT UNSIGNED NOT NULL DEFAULT 0,
+  move_in_date DATE NULL,
+  payment_id INT UNSIGNED NULL,
+  status ENUM('pending','held','handed_over','released','refunded','disputed','cancelled') NOT NULL DEFAULT 'pending',
+  handed_over_at DATETIME NULL,
+  payer_confirmed_at DATETIME NULL,
+  -- Released automatically at this time unless the tenant raises a problem (set at handover).
+  release_after DATETIME NULL,
+  dispute_by INT UNSIGNED NULL,
+  dispute_note VARCHAR(1000) NULL,
+  outcome VARCHAR(200) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  held_at DATETIME NULL,
+  settled_at DATETIME NULL,
+  INDEX idx_deals_listing (listing_id, status),
+  INDEX idx_deals_payee (payee_id, status),
+  INDEX idx_deals_payer (payer_id),
+  CONSTRAINT fk_deal_offer FOREIGN KEY (offer_id) REFERENCES offers(id),
+  CONSTRAINT fk_deal_listing FOREIGN KEY (listing_id) REFERENCES listings(id),
+  CONSTRAINT fk_deal_payer FOREIGN KEY (payer_id) REFERENCES users(id),
+  CONSTRAINT fk_deal_payee FOREIGN KEY (payee_id) REFERENCES users(id)
 );

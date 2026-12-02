@@ -14,6 +14,7 @@ import ListingForm from './pages/ListingForm.jsx';
 import { ForgotPassword, Login, Register, ResetPassword } from './pages/AuthPages.jsx';
 import { Privacy, Terms } from './pages/Legal.jsx';
 import Messages from './pages/Messages.jsx';
+import DealReceipt from './pages/DealReceipt.jsx';
 import OfferLetter from './pages/OfferLetter.jsx';
 import PaymentCallback from './pages/PaymentCallback.jsx';
 import Pricing from './pages/Pricing.jsx';
@@ -149,6 +150,7 @@ export default function App() {
           <Route path="/account" element={<RequireAuth><Account /></RequireAuth>} />
           <Route path="/payment/callback" element={<RequireAuth><PaymentCallback /></RequireAuth>} />
           <Route path="/offers/:id/letter" element={<RequireAuth><OfferLetter /></RequireAuth>} />
+          <Route path="/deals/:id/receipt" element={<RequireAuth><DealReceipt /></RequireAuth>} />
           <Route path="/admin" element={<RequireAuth roles={['admin']}><AdminLayout /></RequireAuth>}>
             <Route index element={<Admin />} />
             <Route path="users" element={<AdminUsers />} />

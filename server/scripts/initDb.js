@@ -47,6 +47,7 @@ const ADDED_COLUMNS = [
   ['messages', 'offer_id', 'INT UNSIGNED NULL AFTER body'],
   ['payments', 'inspection_id', 'INT UNSIGNED NULL AFTER listing_id'],
   ['inspection_fees', 'checkin_attempts', 'TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER checkin_code'],
+  ['payments', 'deal_id', 'INT UNSIGNED NULL AFTER inspection_id'],
 ];
 
 for (const [table, column, definition] of ADDED_COLUMNS) {
@@ -68,7 +69,7 @@ const CHANGED_COLUMNS = [
   ['users', 'sessions_revoked_at', 'DATETIME(3) NULL', (c) => Number(c.DATETIME_PRECISION) >= 3],
   // New report reason: bait-and-switch.
   // Inspection fees paid through the platform.
-  ['payments', 'purpose', "ENUM('promotion','subscription','inspection_fee') NOT NULL", (c) => c.COLUMN_TYPE.includes("'inspection_fee'")],
+  ['payments', 'purpose', "ENUM('promotion','subscription','inspection_fee','deal') NOT NULL", (c) => c.COLUMN_TYPE.includes("'deal'")],
   ['reports', 'reason', "ENUM('fake_listing','already_taken','bait_and_switch','price_mismatch','upfront_payment_request','impersonation','agent_misconduct','other') NOT NULL", (c) => c.COLUMN_TYPE.includes("'bait_and_switch'")],
 ];
 

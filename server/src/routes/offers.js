@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { query } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
+import { activeDealForListing } from '../services/deals.js';
 import { publicWhere } from '../services/listings.js';
 import { notifyNewMessage } from '../services/notifications.js';
 import { assertFeature, assertNoBlockedPhrases } from '../services/settings.js';
@@ -69,6 +70,7 @@ router.post('/', async (req, res) => {
   );
   if (!listing) throw new HttpError(404, 'This listing is no longer available');
   if (listing.owner_id === req.user.id) throw new HttpError(400, 'You can’t make an offer on your own listing');
+  if (await activeDealForListing(listing.id)) throw new HttpError(409, 'This property is under offer: someone has already paid for it');
   checkTerms(data, listing);
 
   await expireStaleOffers();

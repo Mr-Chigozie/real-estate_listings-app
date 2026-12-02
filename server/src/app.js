@@ -9,6 +9,7 @@ import { pool } from './db.js';
 import { runListingAlerts } from './jobs/alerts.js';
 import { runFreshnessSweep } from './jobs/freshness.js';
 import { runResponsivenessUpdate } from './jobs/responsiveness.js';
+import { runDealSweep } from './services/deals.js';
 import { runInspectionFeeSweep } from './services/inspectionFees.js';
 import { rateLimit } from './middleware/rateLimit.js';
 import { ensureFreshSettings } from './services/settings.js';
@@ -23,6 +24,7 @@ import inspectionRoutes from './routes/inspections.js';
 import listingRoutes from './routes/listings.js';
 import messageRoutes from './routes/messages.js';
 import inspectionFeeRoutes from './routes/inspectionFees.js';
+import dealRoutes from './routes/deals.js';
 import offerRoutes from './routes/offers.js';
 import onboardingRoutes from './routes/onboarding.js';
 import paymentRoutes from './routes/payments.js';
@@ -82,7 +84,8 @@ app.get('/api/cron/daily', async (req, res) => {
   const alerts = await runListingAlerts();
   const responsiveness = await runResponsivenessUpdate();
   const inspectionFees = await runInspectionFeeSweep();
-  res.json({ freshness, alerts, responsiveness, inspectionFees });
+  const deals = await runDealSweep();
+  res.json({ freshness, alerts, responsiveness, inspectionFees, deals });
 });
 
 // ---------- Rate limits (abuse protection) ----------
@@ -122,6 +125,7 @@ app.use('/api/inspections', inspectionRoutes);
 app.use('/api/messages', messageRoutes);
 app.use('/api/onboarding', onboardingRoutes);
 app.use('/api/offers', offerRoutes);
+app.use('/api/deals', dealRoutes);
 app.use('/api/inspection-fees', inspectionFeeRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/agents', agentRoutes);

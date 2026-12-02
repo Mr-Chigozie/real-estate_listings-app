@@ -178,6 +178,80 @@ export const notifyReportResolved = fireAndForget(async (reportId) => {
 });
 
 // Inspection fee released to the advertiser or refunded to the visitor: tell whoever gets the money.
+// Deal escrow emails. 'paid' doubles as the receipt for both sides.
+export const notifyDealEvent = fireAndForget(async (dealId, event) => {
+  const [d] = await query(
+    `SELECT d.*, l.title FROM deals d JOIN listings l ON l.id = d.listing_id WHERE d.id = ?`,
+    [dealId],
+  );
+  if (!d) return;
+  const [payer, payee] = await Promise.all([getUser(d.payer_id), getUser(d.payee_id)]);
+  const days = getSettings().payments.dealEscrow.autoReleaseDays;
+  const ref = `Reference: ${d.reference}`;
+  const page = link('/dashboard?tab=deals-escrow');
+  const send = (user, subject, lines) => sendMail({ to: user.email, subject, text: compose(user.name, lines) });
+
+  if (event === 'paid') {
+    await send(payer, `Receipt: ${naira(Number(d.amount) + d.processing_fee)} received for "${d.title}"`, [
+      `We've received your payment of ${naira(Number(d.amount) + d.processing_fee)} for "${d.title}" (${naira(d.amount)} plus a ${naira(d.processing_fee)} processing charge).`,
+      'We are holding it safely. The advertiser does not receive it until you confirm you have moved in.',
+      ref,
+      '',
+      `Receipt and next steps: ${link(`/deals/${d.id}/receipt`)}`,
+    ]);
+    await send(payee, `Payment received and held: ${naira(d.amount)} for "${d.title}"`, [
+      `${payer.name} has paid ${naira(d.amount)} for "${d.title}". We are holding it until the handover is done.`,
+      'Hand over the keys, then confirm the handover in your dashboard. The money is released once the tenant confirms,',
+      `or automatically ${days} day${days === 1 ? '' : 's'} after your confirmation if they raise no problem.`,
+      ref,
+      '',
+      `Confirm handover: ${page}`,
+    ]);
+  } else if (event === 'handed_over') {
+    await send(payer, `Did you get the keys to "${d.title}"?`, [
+      `${payee.name} says the handover of "${d.title}" is done.`,
+      `Please confirm you've moved in, or raise a problem within ${days} day${days === 1 ? '' : 's'}. If we don't hear from you, the payment is released to them.`,
+      ref,
+      '',
+      `Confirm or raise a problem: ${page}`,
+    ]);
+  } else if (event === 'released') {
+    await send(payee, `Payment released: ${naira(Number(d.amount) - d.commission)} for "${d.title}"`, [
+      `The payment for "${d.title}" has been added to your earnings.`,
+      `Amount: ${naira(Number(d.amount) - d.commission)}${d.commission ? ` (after the ${naira(d.commission)} commission)` : ''}`,
+      `Reason: ${d.outcome}`,
+      ref,
+      '',
+      `Withdraw to your bank account: ${link('/dashboard?tab=earnings')}`,
+    ]);
+    await send(payer, `Payment released to ${payee.name}`, [
+      `Your payment for "${d.title}" has been released to ${payee.name}. Enjoy your new home!`,
+      ref,
+    ]);
+  } else if (event === 'refunded') {
+    await send(payer, `Refund: ${naira(d.amount)} for "${d.title}"`, [
+      `We've refunded ${naira(d.amount)} for "${d.title}".`,
+      `Reason: ${d.outcome}`,
+      'Card refunds usually reach your account within 3–10 working days. The processing charge is not refundable.',
+      ref,
+    ]);
+    await send(payee, `Payment refunded to ${payer.name}`, [
+      `The payment for "${d.title}" has been refunded to ${payer.name}.`,
+      `Reason: ${d.outcome}`,
+      ref,
+    ]);
+  } else if (event === 'disputed') {
+    const by = d.dispute_by === d.payer_id ? payer.name : payee.name;
+    for (const user of [payer, payee]) {
+      await send(user, `A problem was raised about "${d.title}"`, [
+        `${by} raised a problem with the payment for "${d.title}": "${d.dispute_note}"`,
+        'The money stays held while our team reviews it. We may contact you for details or evidence.',
+        ref,
+      ]);
+    }
+  }
+});
+
 export const notifyInspectionFeeSettled = fireAndForget(async (inspectionId) => {
   const [f] = await query(
     `SELECT f.*, l.title FROM inspection_fees f JOIN inspections i ON i.id = f.inspection_id

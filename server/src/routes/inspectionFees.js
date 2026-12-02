@@ -88,7 +88,14 @@ router.get('/earnings', requireRole('agent', 'landlord'), async (req, res) => {
      FROM payouts WHERE user_id = ? ORDER BY id DESC LIMIT 50`,
     [req.user.id],
   );
-  res.json({ balance: await earningsBalance(req.user.id), fees, payouts });
+  const deals = await query(
+    `SELECT d.id, d.reference, d.amount, d.commission, d.status, d.outcome, d.held_at, d.settled_at,
+       l.title AS listing_title, u.name AS tenant_name
+     FROM deals d JOIN listings l ON l.id = d.listing_id JOIN users u ON u.id = d.payer_id
+     WHERE d.payee_id = ? AND d.status NOT IN ('pending','cancelled') ORDER BY d.id DESC LIMIT 100`,
+    [req.user.id],
+  );
+  res.json({ balance: await earningsBalance(req.user.id), fees, deals, payouts });
 });
 
 const MIN_PAYOUT = 1000;
@@ -109,8 +116,9 @@ router.post('/payouts', requireRole('agent', 'landlord'), async (req, res) => {
     const [[row]] = await conn.query(
       `SELECT
          (SELECT COALESCE(SUM(amount - platform_fee), 0) FROM inspection_fees WHERE payee_id = ? AND status = 'released')
+         + (SELECT COALESCE(SUM(amount - commission), 0) FROM deals WHERE payee_id = ? AND status = 'released')
          - (SELECT COALESCE(SUM(amount), 0) FROM payouts WHERE user_id = ? AND status IN ('requested','paid')) AS available`,
-      [req.user.id, req.user.id],
+      [req.user.id, req.user.id, req.user.id],
     );
     if (data.amount > Number(row.available)) {
       throw new HttpError(400, `You can withdraw up to ₦${Number(row.available).toLocaleString('en-NG')}`);

@@ -11,6 +11,7 @@ import { agentStats } from '../services/reputation.js';
 import { assertNotOwnDuplicate, flagAddressDuplicates, flagPhotoDuplicates } from '../services/duplicates.js';
 import { diffColumns, logListingEvent } from '../services/listingEvents.js';
 import { deleteFile } from '../services/storage.js';
+import { activeDealForListing } from '../services/deals.js';
 import { PRICE_CHECK_REASON, findPriceAnomaly } from '../services/priceCheck.js';
 import { HttpError, moveInCost, naira as formatNaira, parseId, parseJsonArray } from '../utils.js';
 
@@ -318,6 +319,7 @@ router.get('/:id', authOptional, async (req, res) => {
       ...rest,
       other_charges: parseJsonArray(rest.other_charges),
       featured: Boolean(rest.featured),
+      under_offer: Boolean(await activeDealForListing(listing.id)),
       direct: listing.owner_role === 'landlord' && Number(listing.agency_fee) === 0,
       address: addressVisible ? listing.address : null,
       // Exact pin only where the address is visible; otherwise ~1 km (2 decimal places).

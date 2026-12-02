@@ -30,7 +30,14 @@ export default function PaymentCallback() {
 
   return (
     <div className="auth-box card pad">
-      {payment.status === 'success' && payment.purpose === 'inspection_fee' ? (
+      {payment.status === 'success' && payment.purpose === 'deal' ? (
+        <>
+          <h1>Payment received and held</h1>
+          <p>We’ve received {naira(payment.amount)}. We’re holding it safely; the advertiser doesn’t get it until you confirm you’ve moved in.</p>
+          <p className="fine">A receipt has been emailed to you. When you get the keys, confirm in your dashboard under Secure payments.</p>
+          {payment.deal_id && <Link className="btn" to={`/deals/${payment.deal_id}/receipt`}>View receipt</Link>}
+        </>
+      ) : payment.status === 'success' && payment.purpose === 'inspection_fee' ? (
         <>
           <h1>Inspection requested</h1>
           <p>
@@ -54,7 +61,7 @@ export default function PaymentCallback() {
           <p>If you completed payment, it may take a minute to confirm. Check Billing in your dashboard.</p>
         </>
       )}
-      <Link className="btn btn-primary" to={payment.purpose === 'inspection_fee' ? '/dashboard?tab=inspections' : '/dashboard'}>
+      <Link className="btn btn-primary" to={payment.purpose === 'inspection_fee' ? '/dashboard?tab=inspections' : payment.purpose === 'deal' ? '/dashboard?tab=deals-escrow' : '/dashboard'}>
         Go to dashboard
       </Link>
     </div>

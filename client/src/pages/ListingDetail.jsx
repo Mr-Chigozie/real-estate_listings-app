@@ -80,6 +80,9 @@ export default function ListingDetail() {
             {naira(l.price)}<span className="period">{PERIOD_SUFFIX[l.price_period]}</span>
           </div>
           <TrustBadges identity={owner.identity} authority={l.authority_status} confirmedAt={l.last_confirmed_at} direct={l.direct} />
+          {l.under_offer && (
+            <p className="notice under-offer">🔒 Under offer: a tenant has paid through {site.name} and the handover is in progress.</p>
+          )}
         </div>
 
         <div className="facts">
@@ -175,7 +178,7 @@ export default function ListingDetail() {
                   It’s refunded if the advertiser declines or doesn’t show.
                 </p>
               )}
-              {features.offers && (
+              {features.offers && !l.under_offer && (
                 <button className="btn" onClick={() => (user ? navigate(`/messages?listing=${l.id}&with=${owner.id}&offer=1`) : requireLogin('message'))}>
                   Make an offer
                 </button>

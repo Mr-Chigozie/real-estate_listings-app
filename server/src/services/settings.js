@@ -21,6 +21,7 @@ export const DEFAULT_SETTINGS = {
     subscriptions: true,
     inspectionFees: true,
     offers: true,
+    dealEscrow: true,
   },
   listings: {
     freshnessDays: 14,
@@ -33,6 +34,8 @@ export const DEFAULT_SETTINGS = {
     subscriptionDays: 30,
     // Inspection-fee escrow (see routes/inspectionFees.js).
     inspectionFees: { maxAmount: 20000, platformPercent: 0, autoReleaseHours: 48 },
+    // Deal escrow (see services/deals.js): review window after handover, grace before auto-refund, commission.
+    dealEscrow: { autoReleaseDays: 3, handoverGraceDays: 7, commissionPercent: 0 },
     promotions: {
       boost7: { label: 'Featured for 7 days', days: 7, amount: 2000, enabled: true },
       boost14: { label: 'Featured for 14 days', days: 14, amount: 5000, enabled: true },
@@ -87,6 +90,7 @@ export const SECTION_SCHEMAS = {
     subscriptions: z.boolean(),
     inspectionFees: z.boolean(),
     offers: z.boolean(),
+    dealEscrow: z.boolean(),
   }),
   listings: z.object({
     freshnessDays: z.coerce.number().int().min(3).max(90),
@@ -103,6 +107,11 @@ export const SECTION_SCHEMAS = {
       maxAmount: z.coerce.number().int().min(500).max(200_000),
       platformPercent: z.coerce.number().min(0).max(30),
       autoReleaseHours: z.coerce.number().int().min(12).max(168),
+    }),
+    dealEscrow: z.object({
+      autoReleaseDays: z.coerce.number().int().min(1).max(14),
+      handoverGraceDays: z.coerce.number().int().min(1).max(30),
+      commissionPercent: z.coerce.number().min(0).max(20),
     }),
     promotions: z.object({ boost7: promotionPlan, boost14: promotionPlan, boost30: promotionPlan }),
     subscriptions: z.object({
@@ -180,6 +189,7 @@ export function publicSettings() {
     features,
     listings: { freshnessDays: listings.freshnessDays, freshnessReminderDays: listings.freshnessReminderDays, maxPhotos: listings.maxPhotos },
     inspectionFees: { maxAmount: payments.inspectionFees.maxAmount, autoReleaseHours: payments.inspectionFees.autoReleaseHours },
+    dealEscrow: { autoReleaseDays: payments.dealEscrow.autoReleaseDays, handoverGraceDays: payments.dealEscrow.handoverGraceDays },
   };
 }
 

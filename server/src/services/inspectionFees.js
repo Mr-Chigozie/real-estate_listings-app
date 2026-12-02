@@ -103,14 +103,17 @@ export async function onInspectionStatusChange(inspection, previous, status) {
   }
 }
 
-// Advertiser earnings: released fees minus the platform's share, minus payouts requested or paid.
+// Advertiser earnings: released inspection fees and deal payments (minus the platform's share),
+// minus payouts requested or paid.
 export async function earningsBalance(userId) {
   const [row] = await query(
     `SELECT
-       (SELECT COALESCE(SUM(amount - platform_fee), 0) FROM inspection_fees WHERE payee_id = ? AND status = 'released') AS earned,
-       (SELECT COALESCE(SUM(amount - platform_fee), 0) FROM inspection_fees WHERE payee_id = ? AND status IN ('held','disputed')) AS on_hold,
+       (SELECT COALESCE(SUM(amount - platform_fee), 0) FROM inspection_fees WHERE payee_id = ? AND status = 'released')
+       + (SELECT COALESCE(SUM(amount - commission), 0) FROM deals WHERE payee_id = ? AND status = 'released') AS earned,
+       (SELECT COALESCE(SUM(amount - platform_fee), 0) FROM inspection_fees WHERE payee_id = ? AND status IN ('held','disputed'))
+       + (SELECT COALESCE(SUM(amount - commission), 0) FROM deals WHERE payee_id = ? AND status IN ('held','handed_over','disputed')) AS on_hold,
        (SELECT COALESCE(SUM(amount), 0) FROM payouts WHERE user_id = ? AND status IN ('requested','paid')) AS withdrawn`,
-    [userId, userId, userId],
+    [userId, userId, userId, userId, userId],
   );
   const earned = Number(row.earned);
   const withdrawn = Number(row.withdrawn);

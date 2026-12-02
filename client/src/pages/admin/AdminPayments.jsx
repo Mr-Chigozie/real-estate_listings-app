@@ -110,6 +110,22 @@ export default function AdminPayments() {
                 </Field>
               </div>
 
+              <h3>Secure payments (deal escrow)</h3>
+              <div className="admin-grid three">
+                <Field label="Tenant’s review window (days)" hint="After the advertiser confirms handover; released automatically if no problem is raised.">
+                  <input type="number" min={1} max={14} value={d.dealEscrow.autoReleaseDays}
+                    onChange={(e) => set({ ...d, dealEscrow: { ...d.dealEscrow, autoReleaseDays: num(e.target.value) } })} />
+                </Field>
+                <Field label="Handover grace (days)" hint="After the agreed move-in date; the tenant is refunded if the handover hasn’t been confirmed.">
+                  <input type="number" min={1} max={30} value={d.dealEscrow.handoverGraceDays}
+                    onChange={(e) => set({ ...d, dealEscrow: { ...d.dealEscrow, handoverGraceDays: num(e.target.value) } })} />
+                </Field>
+                <Field label="Platform commission (%)" hint="Kept from the advertiser’s side on release. 0 while testing.">
+                  <input type="number" min={0} max={20} step="0.5" value={d.dealEscrow.commissionPercent}
+                    onChange={(e) => set({ ...d, dealEscrow: { ...d.dealEscrow, commissionPercent: num(e.target.value) } })} />
+                </Field>
+              </div>
+
               <div className="row-between">
                 <h3>Subscription plans</h3>
                 <label className="inline-field">
@@ -149,6 +165,8 @@ export default function AdminPayments() {
           );
         }}
       </SettingsCard>
+
+      <DealsAdmin />
 
       <InspectionFeesAdmin />
 
@@ -283,6 +301,72 @@ function InspectionFeesAdmin() {
         Send the money by bank transfer first, then mark it paid with the transfer reference. Check the account name matches
         the advertiser’s verified ID.
       </p>
+    </section>
+  );
+}
+
+// Deal escrow: money held for rentals, and problems to decide.
+function DealsAdmin() {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const load = useCallback(() => api('/admin/deals').then(setData).catch((e) => setError(e.message)), []);
+  useEffect(() => { load(); }, [load]);
+
+  async function resolve(d, decision) {
+    const note = window.prompt(decision === 'release' ? 'Why pay the advertiser? (shown to both)' : 'Why refund the tenant? (shown to both)');
+    if (!note) return;
+    setError('');
+    try {
+      await api(`/admin/deals/${d.id}/resolve`, { method: 'POST', body: { decision, note } });
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  if (!data) return error ? <ErrorText error={error} /> : <Loading />;
+  const s = data.summary;
+  return (
+    <section className="card pad">
+      <h2>Secure payments</h2>
+      <div className="stat-grid wide">
+        <div><strong>{naira(s.held)}</strong><span>Held now ({s.active_count} deal{s.active_count === 1 ? '' : 's'})</span></div>
+        <div><strong>{naira(s.disputed)}</strong><span>In dispute</span></div>
+        <div><strong>{naira(s.released)}</strong><span>Released to advertisers</span></div>
+        <div><strong>{naira(s.refunded)}</strong><span>Refunded to tenants</span></div>
+        <div><strong>{naira(s.commission_earned)}</strong><span>Commission earned</span></div>
+      </div>
+      <ErrorText error={error} />
+      <h3>Problems raised ({data.disputes.length})</h3>
+      {data.disputes.length === 0 ? <Empty>No problems raised.</Empty> : (
+        <table className="table">
+          <thead><tr><th>Deal</th><th>Problem</th><th>Progress</th><th /></tr></thead>
+          <tbody>
+            {data.disputes.map((d) => (
+              <tr key={d.id}>
+                <td>
+                  <Link to={`/listings/${d.listing_id}`}>{d.listing_title}</Link>
+                  <div className="fine">{d.reference} · {naira(d.amount)}</div>
+                  <div className="fine">Tenant {d.payer_name} · Advertiser {d.payee_name}</div>
+                </td>
+                <td className="prewrap fine">
+                  <strong>{d.dispute_by === d.payer_id ? d.payer_name : d.payee_name}:</strong> “{d.dispute_note}”
+                </td>
+                <td className="fine">
+                  Paid {formatDate(d.held_at)}<br />
+                  {d.handed_over_at ? <>Handover confirmed {formatDate(d.handed_over_at)}</> : 'Handover not confirmed'}<br />
+                  {d.payer_confirmed_at ? <>Tenant confirmed {formatDate(d.payer_confirmed_at)}</> : 'Tenant hasn’t confirmed'}
+                </td>
+                <td className="actions">
+                  <button className="btn btn-sm" onClick={() => resolve(d, 'refund')}>Refund tenant</button>
+                  <button className="btn btn-sm btn-primary" onClick={() => resolve(d, 'release')}>Pay advertiser</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <p className="fine">Check the chat and the offer letter for both sides before deciding. Every decision is recorded in the audit log.</p>
     </section>
   );
 }

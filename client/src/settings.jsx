@@ -11,9 +11,10 @@ const FALLBACK = {
     announcement: { enabled: false, text: '', tone: 'info' },
     maintenance: { enabled: false, message: '' },
   },
-  features: { registrations: true, onboarding: true, reviews: true, alerts: true, promotions: true, subscriptions: true, inspectionFees: true, offers: true },
+  features: { registrations: true, onboarding: true, reviews: true, alerts: true, promotions: true, subscriptions: true, inspectionFees: true, offers: true, dealEscrow: true },
   listings: { freshnessDays: 14, freshnessReminderDays: 3, maxPhotos: 12 },
   inspectionFees: { maxAmount: 20000, autoReleaseHours: 48 },
+  dealEscrow: { autoReleaseDays: 3, handoverGraceDays: 7 },
 };
 
 const SettingsContext = createContext({ settings: FALLBACK, refresh: () => {} });

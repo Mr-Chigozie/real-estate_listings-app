@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api.js';
 import { PERIOD_SUFFIX, formatDate, naira } from '../format.js';
+import { startDealPayment } from '../deals.js';
+import { useSettings } from '../settings.jsx';
 import { ErrorText, Status } from './ui.jsx';
 
 // Offer card shown in the chat, on the message that made the offer (or counter-offer).
@@ -9,6 +11,9 @@ export function OfferCard({ offer, listing, viewerId, onChanged, onCounter }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const mine = offer.senderId === viewerId;
+  const { features } = useSettings();
+  // The tenant (not the advertiser) pays the agreed move-in money into escrow for a rental.
+  const canPaySecurely = features.dealEscrow && listing.listing_type === 'rent' && viewerId !== listing.owner_id;
   const period = PERIOD_SUFFIX[listing.price_period] || '';
   const diff = Number(listing.price) ? Math.round(((offer.amount - listing.price) / listing.price) * 100) : 0;
 
@@ -61,7 +66,15 @@ export function OfferCard({ offer, listing, viewerId, onChanged, onCounter }) {
         </div>
       ))}
       {offer.status === 'accepted' && (
-        <Link className="btn btn-sm btn-primary" to={`/offers/${offer.id}/letter`}>View offer letter</Link>
+        <div className="actions">
+          <Link className="btn btn-sm" to={`/offers/${offer.id}/letter`}>View offer letter</Link>
+          {canPaySecurely && (
+            <button className="btn btn-sm btn-primary" disabled={busy}
+              onClick={() => { setBusy(true); startDealPayment(offer.id).catch((err) => { setError(err.message); setBusy(false); }); }}>
+              🔒 Pay securely
+            </button>
+          )}
+        </div>
       )}
       <ErrorText error={error} />
     </div>
